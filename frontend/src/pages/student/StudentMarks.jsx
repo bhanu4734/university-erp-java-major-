@@ -3,34 +3,34 @@ import { Box, Card, Typography, Chip, CircularProgress, Grid, Select, MenuItem, 
 import PageHeader from '../../components/common/PageHeader'
 import StatCard from '../../components/common/StatCard'
 import { marksAPI, studentsAPI } from '../../services/api'
-import { useAuth } from '../../context/AuthContext'
+import { errorMessage } from '../../utils/helpers'
 import { BarChart3, Award, TrendingUp } from 'lucide-react'
+import toast from 'react-hot-toast'
+
+const TOTAL_MAX = 150
 
 const GRADE_COLOR = { O: '#10B981', 'A+': '#059669', A: '#2563EB', 'B+': '#4F46E5', B: '#F59E0B', C: '#F97316', F: '#EF4444' }
 const GRADE_BG    = { O: '#D1FAE5', 'A+': '#DCFCE7', A: '#DBEAFE', 'B+': '#EDE9FE', B: '#FEF3C7', C: '#FFEDD5', F: '#FEE2E2' }
 
 export default function StudentMarks() {
-  const { user } = useAuth()
   const [marks, setMarks]     = useState([])
   const [loading, setLoading] = useState(true)
   const [semester, setSemester] = useState('')
-  const semesters = [...new Set(marks.map(m => m.semester).filter(Boolean))].sort()
+  // Numeric sort: the default string sort put semester 10 before 2
+  const semesters = [...new Set(marks.map(m => m.semester).filter(Boolean))].sort((a, b) => a - b)
 
   useEffect(() => {
-    if (!user?.userId) return
-    studentsAPI.getByUser(user.userId).then(r => {
-      const s = r.data?.data
-      if (s?.id) {
-        return marksAPI.getByStudent(s.id)
-      }
-      return { data: { data: [] } }
-    }).then(r => setMarks(r.data.data || []))
-    .catch(() => {}).finally(() => setLoading(false))
-  }, [user])
+    studentsAPI.getMe()
+      .then(r => marksAPI.getByStudent(r.data.data.id))
+      .then(r => setMarks(r.data.data || []))
+      .catch(e => toast.error(errorMessage(e, 'Could not load your marks')))
+      .finally(() => setLoading(false))
+  }, [])
 
-  const filtered = semester ? marks.filter(m => m.semester == semester) : marks
-  const avg = filtered.length ? (filtered.reduce((s, m) => s + (m.totalMarks || 0), 0) / filtered.length).toFixed(1) : 0
-  const highest = filtered.length ? Math.max(...filtered.map(m => m.totalMarks || 0)) : 0
+  const filtered = semester ? marks.filter(m => m.semester === semester) : marks
+  const avg = filtered.length
+    ? `${(filtered.reduce((s, m) => s + (m.totalMarks || 0), 0) / filtered.length / TOTAL_MAX * 100).toFixed(1)}%` : '—'
+  const highest = filtered.length ? `${Math.max(...filtered.map(m => m.totalMarks || 0))} / ${TOTAL_MAX}` : '—'
   const passed  = filtered.filter(m => m.grade !== 'F').length
 
   return (
@@ -38,7 +38,7 @@ export default function StudentMarks() {
       <PageHeader title="My Marks" subtitle="Examination results and grades" />
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
-        <Grid item xs={12} sm={4}><StatCard title="Average Marks" value={avg} icon={BarChart3} color="#2563EB" bgColor="#DBEAFE" loading={loading} /></Grid>
+        <Grid item xs={12} sm={4}><StatCard title="Average Score" value={avg} icon={BarChart3} color="#2563EB" bgColor="#DBEAFE" loading={loading} /></Grid>
         <Grid item xs={12} sm={4}><StatCard title="Highest Score"  value={highest} icon={TrendingUp} color="#10B981" bgColor="#D1FAE5" loading={loading} /></Grid>
         <Grid item xs={12} sm={4}><StatCard title="Courses Passed" value={`${passed}/${filtered.length}`} icon={Award} color="#4F46E5" bgColor="#EDE9FE" loading={loading} /></Grid>
       </Grid>
@@ -65,7 +65,7 @@ export default function StudentMarks() {
               {/* Table header */}
               <Box sx={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr',
                 gap: 2, px: 2.5, py: 1.5, bgcolor: '#F8FAFC', borderBottom: '1px solid #E5E7EB' }}>
-                {['Course', 'Internal', 'External', 'Total', 'Grade'].map(h => (
+                {['Course', 'Internal (50)', 'External (100)', `Total (${TOTAL_MAX})`, 'Grade'].map(h => (
                   <Typography key={h} sx={{ fontSize: '0.75rem', fontWeight: 600, color: '#6B7280',
                     textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</Typography>
                 ))}

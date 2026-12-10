@@ -40,7 +40,9 @@ export default function StudentNotifications() {
     try {
       await notificationsAPI.markRead(id)
       setReadIds(prev => [...prev, id])
-    } catch {}
+    } catch {
+      // Not critical: the notice simply stays unread and can be retried
+    }
   }
 
   const isRead = (id) => readIds.includes(id)

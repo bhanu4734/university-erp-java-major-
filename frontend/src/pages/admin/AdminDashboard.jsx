@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Box, Grid, Card, CardContent, Typography, CircularProgress,
-  List, ListItem, ListItemText, Chip, LinearProgress } from '@mui/material'
-import { Users, UserCog, BookOpen, Building2, DollarSign, Library,
-  Bell, TrendingUp, GraduationCap } from 'lucide-react'
+import { Box, Grid, Card, Typography, CircularProgress,
+  List, ListItem, Chip } from '@mui/material'
+import { UserCog, BookOpen, Building2, IndianRupee, Library,
+  Bell, GraduationCap } from 'lucide-react'
 import { Line, Bar, Doughnut } from 'react-chartjs-2'
 import { Chart, CategoryScale, LinearScale, PointElement, LineElement,
   BarElement, ArcElement, Tooltip, Legend, Filler } from 'chart.js'
@@ -10,11 +10,13 @@ import { motion } from 'framer-motion'
 import StatCard from '../../components/common/StatCard'
 import PageHeader from '../../components/common/PageHeader'
 import { dashboardAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
+import toast from 'react-hot-toast'
 
 Chart.register(CategoryScale, LinearScale, PointElement, LineElement,
   BarElement, ArcElement, Tooltip, Legend, Filler)
 
-const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}K` : n?.toString() ?? '0'
+const fmt = (n) => n == null ? '0' : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n)
 const fmtCurrency = (n) => `₹${(n || 0).toLocaleString('en-IN')}`
 
 export default function AdminDashboard() {
@@ -24,15 +26,20 @@ export default function AdminDashboard() {
   useEffect(() => {
     dashboardAPI.getAdmin()
       .then(r => setData(r.data.data))
-      .catch(console.error)
+      .catch(e => toast.error(errorMessage(e, 'Could not load the dashboard')))
       .finally(() => setLoading(false))
   }, [])
 
+  // Real data from the API (the charts used to show hard-coded numbers)
+  const attendanceTrend = data?.attendanceTrend || {}
+  const feeTrend = data?.feeCollectionTrend || {}
+  const hasAttendance = Object.keys(attendanceTrend).length > 0
+
   const attendanceChartData = {
-    labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+    labels: Object.keys(attendanceTrend),
     datasets: [{
       label: 'Attendance %',
-      data: [88, 92, 85, 91, 87],
+      data: Object.values(attendanceTrend),
       fill: true,
       borderColor: '#2563EB',
       backgroundColor: 'rgba(37,99,235,0.08)',
@@ -44,10 +51,10 @@ export default function AdminDashboard() {
   }
 
   const feeChartData = {
-    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    labels: Object.keys(feeTrend),
     datasets: [{
       label: 'Fee Collection (₹)',
-      data: [420000, 380000, 520000, 490000, 610000, 580000],
+      data: Object.values(feeTrend),
       backgroundColor: 'rgba(79,70,229,0.15)',
       borderColor: '#4F46E5',
       borderWidth: 2,
@@ -60,7 +67,7 @@ export default function AdminDashboard() {
     labels: Object.keys(deptData),
     datasets: [{
       data: Object.values(deptData),
-      backgroundColor: ['#2563EB','#4F46E5','#14B8A6','#10B981','#F59E0B'],
+      backgroundColor: ['#2563EB','#4F46E5','#14B8A6','#10B981','#F59E0B','#EF4444','#8B5CF6','#0EA5E9','#84CC16','#EC4899'],
       borderWidth: 0,
       hoverOffset: 4,
     }],
@@ -87,12 +94,14 @@ export default function AdminDashboard() {
       {/* Stat cards */}
       <Grid container spacing={2.5} sx={{ mb: 3 }}>
         {[
-          { title: 'Total Students', value: fmt(data?.totalStudents), icon: GraduationCap, color: '#2563EB', bg: '#DBEAFE', trend: 12 },
-          { title: 'Total Faculty',  value: fmt(data?.totalFaculty),  icon: UserCog,       color: '#4F46E5', bg: '#EDE9FE', trend: 4 },
-          { title: 'Courses',        value: fmt(data?.totalCourses),  icon: BookOpen,      color: '#14B8A6', bg: '#CCFBF1', trend: 8 },
-          { title: 'Departments',    value: fmt(data?.totalDepartments), icon: Building2,  color: '#10B981', bg: '#D1FAE5' },
-          { title: 'Fee Collected',  value: fmtCurrency(data?.totalFeeCollected), icon: DollarSign, color: '#F59E0B', bg: '#FEF3C7', trend: 15 },
-          { title: 'Books Issued',   value: fmt(data?.booksIssued),   icon: Library,       color: '#EF4444', bg: '#FEE2E2' },
+          { title: 'Students',       value: fmt(data?.totalStudents), icon: GraduationCap, color: '#2563EB', bgColor: '#DBEAFE' },
+          { title: 'Faculty',        value: fmt(data?.totalFaculty),  icon: UserCog,       color: '#4F46E5', bgColor: '#EDE9FE' },
+          { title: 'Active Courses', value: fmt(data?.totalCourses),  icon: BookOpen,      color: '#14B8A6', bgColor: '#CCFBF1' },
+          { title: 'Departments',    value: fmt(data?.totalDepartments), icon: Building2,  color: '#10B981', bgColor: '#D1FAE5' },
+          { title: 'Fee Collected',  value: fmtCurrency(data?.totalFeeCollected), icon: IndianRupee, color: '#F59E0B', bgColor: '#FEF3C7',
+            subtitle: `${fmtCurrency(data?.totalFeePending)} outstanding` },
+          { title: 'Books Issued',   value: fmt(data?.booksIssued),   icon: Library,       color: '#EF4444', bgColor: '#FEE2E2',
+            subtitle: `of ${fmt(data?.totalBooks)} titles` },
         ].map((s, i) => (
           <Grid item xs={12} sm={6} md={4} lg={2} key={s.title}>
             <StatCard {...s} loading={loading} delay={i * 0.05} />
@@ -110,13 +119,16 @@ export default function AdminDashboard() {
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
                 <Box>
                   <Typography variant="h6" sx={{ fontWeight: 700 }}>Attendance Trend</Typography>
-                  <Typography sx={{ fontSize: '0.8rem', color: '#6B7280' }}>This week's overview</Typography>
+                  <Typography sx={{ fontSize: '0.8rem', color: '#6B7280' }}>Daily attendance, last 7 days</Typography>
                 </Box>
-                <Chip label="This Week" size="small"
+                <Chip label={`Overall ${data?.overallAttendancePercentage ?? 0}%`} size="small"
                   sx={{ bgcolor: '#EEF2FF', color: '#4F46E5', fontWeight: 600, fontSize: '0.75rem' }} />
               </Box>
               <Box sx={{ height: 220 }}>
-                {loading ? <CircularProgress /> : <Line data={attendanceChartData} options={chartOpts} />}
+                {loading ? <CircularProgress />
+                  : hasAttendance ? <Line data={attendanceChartData} options={{ ...chartOpts,
+                      scales: { ...chartOpts.scales, y: { ...chartOpts.scales.y, min: 0, max: 100 } } }} />
+                  : <Typography sx={{ color: '#9CA3AF', textAlign: 'center', pt: 10 }}>No attendance marked in the last 7 days</Typography>}
               </Box>
             </Card>
           </motion.div>

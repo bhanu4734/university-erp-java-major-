@@ -1,17 +1,19 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { Box, Card, TextField, Button, Typography, InputAdornment,
-  IconButton, Alert, CircularProgress, Select, MenuItem, FormControl, InputLabel } from '@mui/material'
+  IconButton, Alert, CircularProgress } from '@mui/material'
 import { Eye, EyeOff, Mail, Lock, User, Phone, GraduationCap } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
 import { authAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
 
 export default function RegisterPage() {
   const navigate = useNavigate()
   const { login } = useAuth()
-  const [form, setForm]         = useState({ firstName:'', lastName:'', email:'', password:'', phone:'', role:'STUDENT' })
+  // Self-registration is for students only; faculty and admin accounts are created by the administrator
+  const [form, setForm]         = useState({ firstName:'', lastName:'', email:'', password:'', confirm:'', phone:'' })
   const [showPass, setShowPass] = useState(false)
   const [loading, setLoading]   = useState(false)
   const [error, setError]       = useState('')
@@ -21,17 +23,20 @@ export default function RegisterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    if (form.password.length < 8) { setError('Password must be at least 8 characters'); return }
+    if (form.password !== form.confirm) { setError('Passwords do not match'); return }
     setLoading(true)
+    const email = form.email.trim().toLowerCase()
     try {
-      await authAPI.register(form)
+      await authAPI.register({
+        firstName: form.firstName.trim(), lastName: form.lastName.trim(), email,
+        password: form.password, phone: form.phone.trim() || null,
+      })
       toast.success('Account created successfully!')
-      // auto-login
-      const user = await login(form.email, form.password)
-      if (user.role === 'ADMIN')   navigate('/admin/dashboard')
-      else if (user.role === 'FACULTY') navigate('/faculty/dashboard')
-      else navigate('/student/dashboard')
+      await login(email, form.password)
+      navigate('/student/dashboard')
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.')
+      setError(errorMessage(err, 'Registration failed. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -56,7 +61,9 @@ export default function RegisterPage() {
           </Box>
 
           <Typography variant="h4" sx={{ fontWeight: 800, color: '#111827', mb: 0.5 }}>Create account</Typography>
-          <Typography sx={{ color: '#6B7280', mb: 3, fontSize: '0.9rem' }}>Join the university portal</Typography>
+          <Typography sx={{ color: '#6B7280', mb: 3, fontSize: '0.9rem' }}>
+            Student registration. Faculty accounts are created by the administrator.
+          </Typography>
 
           {error && <Alert severity="error" sx={{ mb: 2.5, borderRadius: '12px' }}>{error}</Alert>}
 
@@ -73,18 +80,9 @@ export default function RegisterPage() {
             <TextField fullWidth label="Phone" value={form.phone} onChange={set('phone')}
               InputProps={{ startAdornment: <InputAdornment position="start"><Phone size={16} color="#9CA3AF" /></InputAdornment> }} />
 
-            <FormControl fullWidth>
-              <InputLabel>Role</InputLabel>
-              <Select value={form.role} onChange={set('role')} label="Role"
-                sx={{ borderRadius: '10px' }}>
-                <MenuItem value="STUDENT">Student</MenuItem>
-                <MenuItem value="FACULTY">Faculty</MenuItem>
-                <MenuItem value="ADMIN">Admin</MenuItem>
-              </Select>
-            </FormControl>
-
             <TextField fullWidth label="Password" type={showPass ? 'text' : 'password'}
-              value={form.password} onChange={set('password')} required
+              value={form.password} onChange={set('password')} required autoComplete="new-password"
+              helperText="At least 8 characters"
               InputProps={{
                 startAdornment: <InputAdornment position="start"><Lock size={16} color="#9CA3AF" /></InputAdornment>,
                 endAdornment: (
@@ -95,6 +93,11 @@ export default function RegisterPage() {
                   </InputAdornment>
                 ),
               }} />
+
+            <TextField fullWidth label="Confirm Password" type={showPass ? 'text' : 'password'}
+              value={form.confirm} onChange={set('confirm')} required autoComplete="new-password"
+              error={!!form.confirm && form.confirm !== form.password}
+              InputProps={{ startAdornment: <InputAdornment position="start"><Lock size={16} color="#9CA3AF" /></InputAdornment> }} />
 
             <Button type="submit" fullWidth variant="contained" size="large" disabled={loading}
               sx={{ mt: 0.5, py: 1.4, borderRadius: '12px', fontWeight: 700, fontSize: '0.95rem' }}>

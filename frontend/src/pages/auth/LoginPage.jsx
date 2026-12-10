@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Box, Card, CardContent, TextField, Button, Typography, Divider,
-  InputAdornment, IconButton, Checkbox, FormControlLabel, Alert, CircularProgress } from '@mui/material'
+import { Box, Card, TextField, Button, Typography, Divider,
+  InputAdornment, IconButton, Alert, CircularProgress } from '@mui/material'
 import { Eye, EyeOff, Mail, Lock, GraduationCap, Users, BookOpen, BarChart3 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
@@ -37,7 +37,6 @@ export default function LoginPage() {
 
   const [form, setForm]         = useState({ email: '', password: '' })
   const [showPass, setShowPass] = useState(false)
-  const [remember, setRemember] = useState(false)
   const [loading, setLoading]   = useState(false)
   const [error, setError]       = useState('')
 
@@ -123,11 +122,11 @@ export default function LoginPage() {
                 }}
               />
 
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <FormControlLabel control={<Checkbox checked={remember} onChange={(e) => setRemember(e.target.checked)} size="small" />}
-                  label={<Typography sx={{ fontSize: '0.85rem', color: '#6B7280' }}>Remember me</Typography>} />
-                <Typography component={Link} to="/forgot-password"
-                  sx={{ fontSize: '0.85rem', color: '#4F46E5', fontWeight: 600, '&:hover': { color: '#2563EB' } }}>
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Typography component="button" type="button"
+                  onClick={() => toast('Please contact the university IT helpdesk or the administrator to reset your password.', { icon: '🔑' })}
+                  sx={{ fontSize: '0.85rem', color: '#4F46E5', fontWeight: 600, background: 'none', border: 'none',
+                    cursor: 'pointer', p: 0, '&:hover': { color: '#2563EB' } }}>
                   Forgot password?
                 </Typography>
               </Box>
@@ -144,12 +143,12 @@ export default function LoginPage() {
               </Divider>
               <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 {[
-                  { role: 'Admin',   email: 'admin@university.edu',            color: '#4F46E5' },
-                  { role: 'Faculty', email: 'rajesh.kumar@university.edu',     color: '#2563EB' },
-                  { role: 'Student', email: 'arjun.singh@student.university.edu', color: '#14B8A6' },
-                ].map(({ role, email, color }) => (
+                  { role: 'Admin',   email: 'admin@university.edu',               password: 'Admin@123',   color: '#4F46E5' },
+                  { role: 'Faculty', email: 'rajesh.kumar@university.edu',        password: 'Faculty@123', color: '#2563EB' },
+                  { role: 'Student', email: 'arjun.singh@student.university.edu', password: 'Student@123', color: '#14B8A6' },
+                ].map(({ role, email, password, color }) => (
                   <Button key={role} variant="outlined" size="small" fullWidth
-                    onClick={() => setForm({ email, password: 'Admin@123' })}
+                    onClick={() => setForm({ email, password })}
                     sx={{ borderRadius: '10px', borderColor: '#E5E7EB', color: '#6B7280', fontSize: '0.8rem',
                       justifyContent: 'flex-start', px: 2, gap: 1.5, fontWeight: 500,
                       '&:hover': { borderColor: color, color } }}>

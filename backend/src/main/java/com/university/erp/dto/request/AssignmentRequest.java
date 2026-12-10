@@ -1,7 +1,6 @@
 package com.university.erp.dto.request;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.*;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -10,6 +9,7 @@ import java.time.LocalDate;
 public class AssignmentRequest {
 
     @NotBlank(message = "Title is required")
+    @Size(max = 300, message = "Title is too long")
     private String title;
 
     private String description;
@@ -20,5 +20,7 @@ public class AssignmentRequest {
     @NotNull(message = "Course is required")
     private Long courseId;
 
+    @Positive(message = "Max marks must be greater than 0")
+    @Max(value = 1000, message = "Max marks is too large")
     private Integer maxMarks;
 }

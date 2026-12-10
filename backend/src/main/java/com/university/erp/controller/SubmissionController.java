@@ -3,8 +3,8 @@ package com.university.erp.controller;
 import com.university.erp.dto.request.SubmissionRequest;
 import com.university.erp.dto.response.ApiResponse;
 import com.university.erp.dto.response.SubmissionResponse;
-import com.university.erp.security.jwt.JwtService;
-import com.university.erp.service.impl.StudentService;
+import com.university.erp.exception.ResourceNotFoundException;
+import com.university.erp.security.CurrentUserService;
 import com.university.erp.service.impl.SubmissionService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -22,26 +22,20 @@ import java.util.List;
 public class SubmissionController {
 
     private final SubmissionService submissionService;
-    private final StudentService studentService;
-    private final JwtService jwtService;
+    private final CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasRole('STUDENT')")
-    public ResponseEntity<ApiResponse<SubmissionResponse>> submit(
-            @Valid @RequestBody SubmissionRequest request,
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
-        Long studentId = studentService.getByUserId(userId).getId();
+    public ResponseEntity<ApiResponse<SubmissionResponse>> submit(@Valid @RequestBody SubmissionRequest request) {
+        Long studentId = currentUserService.getCurrentStudent().getId();
         return ResponseEntity.ok(ApiResponse.success(
                 submissionService.submit(studentId, request), "Assignment submitted successfully"));
     }
 
     @GetMapping("/my")
     @PreAuthorize("hasRole('STUDENT')")
-    public ResponseEntity<ApiResponse<List<SubmissionResponse>>> getMySubmissions(
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
-        Long studentId = studentService.getByUserId(userId).getId();
+    public ResponseEntity<ApiResponse<List<SubmissionResponse>>> getMySubmissions() {
+        Long studentId = currentUserService.getCurrentStudent().getId();
         return ResponseEntity.ok(ApiResponse.success(submissionService.getSubmissionsByStudent(studentId)));
     }
 
@@ -50,9 +44,10 @@ public class SubmissionController {
     public ResponseEntity<ApiResponse<SubmissionResponse>> getSubmission(
             @PathVariable Long assignmentId,
             @PathVariable Long studentId) {
+        currentUserService.assertStudentAccess(studentId);
         try {
             return ResponseEntity.ok(ApiResponse.success(submissionService.getSubmission(assignmentId, studentId)));
-        } catch (Exception e) {
+        } catch (ResourceNotFoundException e) {
             return ResponseEntity.ok(ApiResponse.success(null, "No submission found"));
         }
     }
@@ -70,6 +65,7 @@ public class SubmissionController {
             @PathVariable Long id,
             @RequestParam Double marks,
             @RequestParam(required = false) String feedback) {
-        return ResponseEntity.ok(ApiResponse.success(submissionService.gradeSubmission(id, marks, feedback)));
+        return ResponseEntity.ok(ApiResponse.success(
+                submissionService.gradeSubmission(id, marks, feedback), "Submission graded"));
     }
 }

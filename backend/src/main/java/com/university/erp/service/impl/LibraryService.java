@@ -30,16 +30,18 @@ public class LibraryService {
 
     private static final int LOAN_PERIOD_DAYS = 14;
     private static final double FINE_PER_DAY = 5.0;
+    private static final int MAX_ACTIVE_ISSUES = 5;
 
     @Transactional
     public LibraryBookResponse addBook(LibraryBookRequest request) {
-        if (bookRepository.existsByIsbn(request.getIsbn())) {
-            throw new DuplicateResourceException("Book with ISBN already exists: " + request.getIsbn());
+        String isbn = request.getIsbn().trim();
+        if (bookRepository.existsByIsbn(isbn)) {
+            throw new DuplicateResourceException("Book with ISBN already exists: " + isbn);
         }
         LibraryBook book = LibraryBook.builder()
-                .isbn(request.getIsbn())
-                .title(request.getTitle())
-                .author(request.getAuthor())
+                .isbn(isbn)
+                .title(request.getTitle().trim())
+                .author(request.getAuthor().trim())
                 .category(request.getCategory())
                 .publisher(request.getPublisher())
                 .publishYear(request.getPublishYear())
@@ -53,8 +55,8 @@ public class LibraryService {
 
     @Transactional(readOnly = true)
     public Page<LibraryBookResponse> getAllBooks(String search, Pageable pageable) {
-        if (search != null && !search.isEmpty()) {
-            return bookRepository.findBySearch(search, pageable).map(this::toBookResponse);
+        if (search != null && !search.isBlank()) {
+            return bookRepository.findBySearch(search.trim(), pageable).map(this::toBookResponse);
         }
         return bookRepository.findAll(pageable).map(this::toBookResponse);
     }
@@ -70,8 +72,26 @@ public class LibraryService {
     public LibraryBookResponse updateBook(Long id, LibraryBookRequest request) {
         LibraryBook book = bookRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Book", id));
-        book.setTitle(request.getTitle());
-        book.setAuthor(request.getAuthor());
+
+        // ISBN and total copies were silently ignored on update before
+        String isbn = request.getIsbn().trim();
+        if (!isbn.equals(book.getIsbn()) && bookRepository.existsByIsbn(isbn)) {
+            throw new DuplicateResourceException("Book with ISBN already exists: " + isbn);
+        }
+        book.setIsbn(isbn);
+
+        if (request.getTotalCopies() != null) {
+            int issued = (int) issueRepository.countActiveByBook(id);
+            if (request.getTotalCopies() < issued) {
+                throw new IllegalArgumentException("Total copies cannot be less than the "
+                        + issued + " copies currently issued");
+            }
+            book.setTotalCopies(request.getTotalCopies());
+            book.setAvailableCopies(request.getTotalCopies() - issued);
+            book.setAvailability(book.getAvailableCopies() > 0);
+        }
+        book.setTitle(request.getTitle().trim());
+        book.setAuthor(request.getAuthor().trim());
         book.setCategory(request.getCategory());
         book.setPublisher(request.getPublisher());
         book.setPublishYear(request.getPublishYear());
@@ -82,6 +102,12 @@ public class LibraryService {
     @Transactional
     public void deleteBook(Long id) {
         if (!bookRepository.existsById(id)) throw new ResourceNotFoundException("Book", id);
+        // ON DELETE CASCADE would silently wipe out the loan records of books still out
+        long issued = issueRepository.countActiveByBook(id);
+        if (issued > 0) {
+            throw new IllegalArgumentException("Cannot delete this book: " + issued
+                    + " copies are currently issued. Have them returned first.");
+        }
         bookRepository.deleteById(id);
     }
 
@@ -89,10 +115,17 @@ public class LibraryService {
     public BookIssueResponse issueBook(Long studentId, Long bookId) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student", studentId));
-        LibraryBook book = bookRepository.findById(bookId)
+        LibraryBook book = bookRepository.findByIdForUpdate(bookId)
                 .orElseThrow(() -> new ResourceNotFoundException("Book", bookId));
 
-        if (book.getAvailableCopies() <= 0) {
+        if (issueRepository.countActiveByStudent(studentId) >= MAX_ACTIVE_ISSUES) {
+            throw new IllegalArgumentException("Student already has " + MAX_ACTIVE_ISSUES
+                    + " books on loan. A book must be returned before another can be issued.");
+        }
+        if (!issueRepository.findOverdueByStudent(studentId, LocalDate.now()).isEmpty()) {
+            throw new IllegalArgumentException("Student has overdue books. They must be returned before a new book is issued.");
+        }
+        if (book.getAvailableCopies() == null || book.getAvailableCopies() <= 0) {
             throw new IllegalArgumentException("No copies available for: " + book.getTitle());
         }
         boolean alreadyIssued = issueRepository
@@ -125,13 +158,15 @@ public class LibraryService {
         issue.setReturnDate(today);
         issue.setReturned(true);
 
-        if (today.isAfter(issue.getDueDate())) {
+        if (issue.getDueDate() != null && today.isAfter(issue.getDueDate())) {
             long overdueDays = java.time.temporal.ChronoUnit.DAYS.between(issue.getDueDate(), today);
             issue.setFineAmount(overdueDays * FINE_PER_DAY);
         }
 
         LibraryBook book = issue.getBook();
-        book.setAvailableCopies(book.getAvailableCopies() + 1);
+        int available = book.getAvailableCopies() != null ? book.getAvailableCopies() : 0;
+        int total = book.getTotalCopies() != null ? book.getTotalCopies() : available + 1;
+        book.setAvailableCopies(Math.min(available + 1, total));
         book.setAvailability(true);
         bookRepository.save(book);
         issueRepository.save(issue);
@@ -160,7 +195,7 @@ public class LibraryService {
 
     private BookIssueResponse toIssueResponse(BookIssue i) {
         Double fine = i.getFineAmount();
-        if (!i.isReturned() && LocalDate.now().isAfter(i.getDueDate())) {
+        if (!i.isReturned() && i.getDueDate() != null && LocalDate.now().isAfter(i.getDueDate())) {
             long overdueDays = java.time.temporal.ChronoUnit.DAYS.between(i.getDueDate(), LocalDate.now());
             fine = overdueDays * FINE_PER_DAY;
         }

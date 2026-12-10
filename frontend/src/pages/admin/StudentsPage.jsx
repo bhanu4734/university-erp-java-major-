@@ -2,11 +2,12 @@ import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
   Chip, IconButton, Tooltip, Avatar, Typography } from '@mui/material'
-import { Plus, Pencil, Trash2, Eye } from 'lucide-react'
+import { Plus, Pencil, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
 import { studentsAPI, departmentsAPI } from '../../services/api'
+import { cleanPayload, errorMessage } from '../../utils/helpers'
 
 const EMPTY = {
   firstName:'', lastName:'', email:'', password:'', phone:'',
@@ -39,7 +40,9 @@ export default function StudentsPage() {
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
-    departmentsAPI.getAllList().then(r => setDepts(r.data.data || []))
+    departmentsAPI.getAllList()
+      .then(r => setDepts(r.data.data || []))
+      .catch(() => toast.error('Could not load departments'))
   }, [])
 
   const openCreate = () => { setEditing(null); setForm(EMPTY); setOpen(true) }
@@ -54,20 +57,32 @@ export default function StudentsPage() {
   }
 
   const handleSave = async () => {
+    if (!form.firstName.trim() || !form.lastName.trim() || !form.email.trim() || !form.rollNumber.trim() || !form.departmentId) {
+      toast.error('Please fill in all required fields'); return
+    }
+    if (form.password && form.password.length < 8) {
+      toast.error('Password must be at least 8 characters'); return
+    }
+    const payload = cleanPayload({
+      ...form,
+      email: form.email.trim().toLowerCase(),
+      semester: Number(form.semester),
+      admissionYear: form.admissionYear === '' ? null : Number(form.admissionYear),
+    })
     setSaving(true)
     try {
-      if (editing) await studentsAPI.update(editing.id, form)
-      else          await studentsAPI.create(form)
+      if (editing) await studentsAPI.update(editing.id, payload)
+      else          await studentsAPI.create(payload)
       toast.success(editing ? 'Student updated' : 'Student created')
       setOpen(false); load()
-    } catch (e) { toast.error(e.response?.data?.message || 'Operation failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the student')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this student?')) return
-    try { await studentsAPI.delete(id); toast.success('Deleted'); load() }
-    catch { toast.error('Delete failed') }
+    if (!window.confirm('Delete this student and their login account?')) return
+    try { await studentsAPI.delete(id); toast.success('Student deleted'); load() }
+    catch (e) { toast.error(errorMessage(e, 'Delete failed')) }
   }
 
   const semColor = (s) => s <= 2 ? 'default' : s <= 4 ? 'info' : s <= 6 ? 'warning' : 'success'
@@ -128,10 +143,11 @@ export default function StudentsPage() {
           <Grid container spacing={2}>
             <Grid item xs={6}><TextField fullWidth label="First Name" value={form.firstName} onChange={set('firstName')} required /></Grid>
             <Grid item xs={6}><TextField fullWidth label="Last Name"  value={form.lastName}  onChange={set('lastName')}  required /></Grid>
-            <Grid item xs={12}><TextField fullWidth label="Email"     value={form.email}     onChange={set('email')}     required type="email" disabled={!!editing} /></Grid>
-            <Grid item xs={12}><TextField fullWidth label={editing ? 'New Password (leave blank to keep)' : 'Password'} value={form.password} onChange={set('password')} type="password" required={!editing} /></Grid>
+            <Grid item xs={12}><TextField fullWidth label="Email"     value={form.email}     onChange={set('email')}     required type="email" /></Grid>
+            <Grid item xs={12}><TextField fullWidth label={editing ? 'New Password (leave blank to keep)' : 'Password'} value={form.password} onChange={set('password')} type="password"
+              autoComplete="new-password" helperText={editing ? 'At least 8 characters' : 'At least 8 characters. Leave blank to use the default password.'} /></Grid>
             <Grid item xs={6}><TextField fullWidth label="Phone" value={form.phone} onChange={set('phone')} /></Grid>
-            <Grid item xs={6}><TextField fullWidth label="Roll Number" value={form.rollNumber} onChange={set('rollNumber')} required disabled={!!editing} /></Grid>
+            <Grid item xs={6}><TextField fullWidth label="Roll Number" value={form.rollNumber} onChange={set('rollNumber')} required /></Grid>
             <Grid item xs={6}>
               <FormControl fullWidth required>
                 <InputLabel>Department</InputLabel>

@@ -3,10 +3,10 @@ package com.university.erp.controller;
 import com.university.erp.dto.request.AttendanceRequest;
 import com.university.erp.dto.response.ApiResponse;
 import com.university.erp.dto.response.AttendanceResponse;
-import com.university.erp.security.jwt.JwtService;
 import com.university.erp.service.impl.AttendanceService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.university.erp.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -23,22 +23,22 @@ import java.util.List;
 public class AttendanceController {
 
     private final AttendanceService attendanceService;
-    private final JwtService jwtService;
+
+    private final CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
     public ResponseEntity<ApiResponse<List<AttendanceResponse>>> markAttendance(
-            @Valid @RequestBody AttendanceRequest request,
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
+            @Valid @RequestBody AttendanceRequest request) {
         return ResponseEntity.ok(ApiResponse.success(
-                attendanceService.markAttendance(request, userId), "Attendance marked"));
+                attendanceService.markAttendance(request), "Attendance saved"));
     }
 
     @GetMapping("/student/{studentId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getByStudent(
             @PathVariable Long studentId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(attendanceService.getByStudent(studentId)));
     }
 
@@ -46,6 +46,7 @@ public class AttendanceController {
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getByStudentAndCourse(
             @PathVariable Long studentId, @PathVariable Long courseId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(
                 attendanceService.getByStudentAndCourse(studentId, courseId)));
     }
@@ -54,26 +55,31 @@ public class AttendanceController {
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     public ResponseEntity<ApiResponse<Double>> getAttendancePercentage(
             @PathVariable Long studentId, @PathVariable Long courseId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(
                 attendanceService.getAttendancePercentage(studentId, courseId)));
     }
 
-    @GetMapping("/faculty/today")
+    @GetMapping("/course/{courseId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
-    public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getFacultyTodayAttendance(
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
+    public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getByCourseAndDate(
+            @PathVariable Long courseId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return ResponseEntity.ok(ApiResponse.success(attendanceService.getByCourseAndDate(courseId, date)));
+    }
+
+    @GetMapping("/faculty/today")
+    @PreAuthorize("hasRole('FACULTY')")
+    public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getFacultyTodayAttendance() {
         return ResponseEntity.ok(ApiResponse.success(
-                attendanceService.getByFacultyAndDate(userId, LocalDate.now())));
+                attendanceService.getByFacultyAndDate(LocalDate.now())));
     }
 
     @GetMapping("/faculty/date")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
+    @PreAuthorize("hasRole('FACULTY')")
     public ResponseEntity<ApiResponse<List<AttendanceResponse>>> getByFacultyAndDate(
-            @RequestHeader("Authorization") String token,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        Long userId = jwtService.extractUserId(token.substring(7));
         return ResponseEntity.ok(ApiResponse.success(
-                attendanceService.getByFacultyAndDate(userId, date)));
+                attendanceService.getByFacultyAndDate(date)));
     }
 }

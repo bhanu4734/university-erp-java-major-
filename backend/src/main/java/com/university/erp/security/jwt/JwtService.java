@@ -28,6 +28,10 @@ public class JwtService {
     @Value("${app.jwt.refresh-expiration}")
     private long refreshExpiration;
 
+    private static final String TYPE_CLAIM = "type";
+    private static final String ACCESS_TYPE = "access";
+    private static final String REFRESH_TYPE = "refresh";
+
     public String extractUsername(String token) {
         return extractClaim(token, Claims::getSubject);
     }
@@ -43,11 +47,23 @@ public class JwtService {
         extraClaims.put("userId", user.getId());
         extraClaims.put("firstName", user.getFirstName());
         extraClaims.put("lastName", user.getLastName());
+        extraClaims.put(TYPE_CLAIM, ACCESS_TYPE);
         return buildToken(extraClaims, user.getEmail(), jwtExpiration);
     }
 
     public String generateRefreshToken(User user) {
-        return buildToken(new HashMap<>(), user.getEmail(), refreshExpiration);
+        Map<String, Object> claims = new HashMap<>();
+        claims.put(TYPE_CLAIM, REFRESH_TYPE);
+        return buildToken(claims, user.getEmail(), refreshExpiration);
+    }
+
+    /** Refresh tokens must never be accepted as access tokens (and vice versa). */
+    public boolean isAccessToken(String token) {
+        return ACCESS_TYPE.equals(extractClaim(token, c -> c.get(TYPE_CLAIM, String.class)));
+    }
+
+    public boolean isRefreshToken(String token) {
+        return REFRESH_TYPE.equals(extractClaim(token, c -> c.get(TYPE_CLAIM, String.class)));
     }
 
     private String buildToken(Map<String, Object> extraClaims, String subject, long expiration) {
@@ -62,7 +78,7 @@ public class JwtService {
 
     public boolean isTokenValid(String token, UserDetails userDetails) {
         final String username = extractUsername(token);
-        return (username.equals(userDetails.getUsername())) && !isTokenExpired(token);
+        return username.equalsIgnoreCase(userDetails.getUsername()) && !isTokenExpired(token);
     }
 
     private boolean isTokenExpired(String token) {
@@ -91,6 +107,9 @@ public class JwtService {
     }
 
     public Long extractUserId(String token) {
-        return extractClaim(token, claims -> claims.get("userId", Long.class));
+        return extractClaim(token, claims -> {
+            Object v = claims.get("userId");
+            return v instanceof Number n ? n.longValue() : null;
+        });
     }
 }

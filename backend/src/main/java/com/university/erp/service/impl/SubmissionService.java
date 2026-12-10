@@ -7,8 +7,13 @@ import com.university.erp.entity.Student;
 import com.university.erp.entity.Submission;
 import com.university.erp.exception.ResourceNotFoundException;
 import com.university.erp.repository.AssignmentRepository;
+import com.university.erp.repository.StudentCourseRepository;
 import com.university.erp.repository.StudentRepository;
 import com.university.erp.repository.SubmissionRepository;
+import com.university.erp.entity.User;
+import com.university.erp.entity.enums.Role;
+import com.university.erp.security.CurrentUserService;
+import org.springframework.security.access.AccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +29,8 @@ public class SubmissionService {
     private final SubmissionRepository submissionRepository;
     private final AssignmentRepository assignmentRepository;
     private final StudentRepository studentRepository;
+    private final StudentCourseRepository studentCourseRepository;
+    private final CurrentUserService currentUserService;
 
     @Transactional
     public SubmissionResponse submit(Long studentId, SubmissionRequest request) {
@@ -33,6 +40,12 @@ public class SubmissionService {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
+        if (!assignment.isActive()) {
+            throw new IllegalArgumentException("This assignment is closed for submissions.");
+        }
+        if (!studentCourseRepository.existsByStudentIdAndCourseId(student.getId(), assignment.getCourse().getId())) {
+            throw new IllegalArgumentException("You are not registered for the course of this assignment.");
+        }
         if (java.time.LocalDate.now().isAfter(assignment.getDueDate())) {
             throw new IllegalArgumentException("Cannot submit assignment: the deadline has passed.");
         }
@@ -46,13 +59,16 @@ public class SubmissionService {
                     .student(student)
                     .submittedDate(LocalDateTime.now())
                     .filePath(request.getFilePath())
-                    .fileName(request.getFileName())
+                    .fileName(request.getFileName().trim())
                     .graded(false)
                     .build();
         } else {
+            if (submission.isGraded()) {
+                throw new IllegalArgumentException("This submission has already been graded and can no longer be changed.");
+            }
             submission.setSubmittedDate(LocalDateTime.now());
             submission.setFilePath(request.getFilePath());
-            submission.setFileName(request.getFileName());
+            submission.setFileName(request.getFileName().trim());
         }
 
         submissionRepository.save(submission);
@@ -75,6 +91,9 @@ public class SubmissionService {
 
     @Transactional(readOnly = true)
     public List<SubmissionResponse> getSubmissionsByAssignment(Long assignmentId) {
+        Assignment assignment = assignmentRepository.findById(assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Assignment", assignmentId));
+        assertOwnsAssignment(assignment);
         return submissionRepository.findByAssignmentId(assignmentId, org.springframework.data.domain.Pageable.unpaged()).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
@@ -84,11 +103,29 @@ public class SubmissionService {
     public SubmissionResponse gradeSubmission(Long id, Double marks, String feedback) {
         Submission s = submissionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Submission", id));
+        assertOwnsAssignment(s.getAssignment());
+        if (marks == null || marks < 0) {
+            throw new IllegalArgumentException("Marks cannot be negative");
+        }
+        Integer max = s.getAssignment().getMaxMarks();
+        if (max != null && marks > max) {
+            throw new IllegalArgumentException("Marks cannot exceed the maximum of " + max);
+        }
         s.setMarks(marks);
-        s.setFeedback(feedback);
+        s.setFeedback(feedback != null && !feedback.isBlank() ? feedback.trim() : null);
         s.setGraded(true);
         submissionRepository.save(s);
         return toResponse(s);
+    }
+
+    /** Faculty may only review submissions of their own assignments; admins may review any. */
+    private void assertOwnsAssignment(Assignment assignment) {
+        User current = currentUserService.getCurrentUser();
+        if (current.getRole() == Role.ADMIN) return;
+        if (current.getRole() != Role.FACULTY
+                || !assignment.getFaculty().getUser().getId().equals(current.getId())) {
+            throw new AccessDeniedException("You can only review submissions for your own assignments");
+        }
     }
 
     private SubmissionResponse toResponse(Submission s) {

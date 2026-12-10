@@ -13,6 +13,11 @@ import com.university.erp.repository.CourseRepository;
 import com.university.erp.repository.FacultyRepository;
 import com.university.erp.repository.StudentRepository;
 import com.university.erp.repository.StudentCourseRepository;
+import com.university.erp.entity.User;
+import com.university.erp.entity.enums.Role;
+import com.university.erp.security.CurrentUserService;
+import java.util.HashSet;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,18 +36,29 @@ public class AttendanceService {
     private final CourseRepository courseRepository;
     private final FacultyRepository facultyRepository;
     private final StudentCourseRepository studentCourseRepository;
+    private final CurrentUserService currentUserService;
 
     @Transactional
-    public List<AttendanceResponse> markAttendance(AttendanceRequest request, Long facultyUserId) {
+    public List<AttendanceResponse> markAttendance(AttendanceRequest request) {
         Course course = courseRepository.findById(request.getCourseId())
                 .orElseThrow(() -> new ResourceNotFoundException("Course", request.getCourseId()));
+        if (request.getAttendanceDate().isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("Attendance cannot be marked for a future date");
+        }
 
-        Faculty faculty = facultyRepository.findByUserId(facultyUserId)
-                .orElseThrow(() -> new ResourceNotFoundException("Faculty not found"));
+        // Faculty may only mark attendance for courses they teach. Admins have no faculty
+        // profile (this used to fail with "Faculty not found"); their records carry no faculty.
+        currentUserService.assertCanManageCourse(course.getId());
+        User current = currentUserService.getCurrentUser();
+        Faculty faculty = current.getRole() == Role.FACULTY ? currentUserService.getCurrentFaculty() : null;
 
         List<AttendanceResponse> responses = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
 
         for (AttendanceRequest.AttendanceRecord record : request.getRecords()) {
+            if (!seen.add(record.getStudentId())) {
+                throw new IllegalArgumentException("Student " + record.getStudentId() + " appears more than once");
+            }
             Student student = studentRepository.findById(record.getStudentId())
                     .orElseThrow(() -> new ResourceNotFoundException("Student", record.getStudentId()));
 
@@ -57,6 +73,7 @@ public class AttendanceService {
             Attendance attendance;
             if (existing.isPresent()) {
                 attendance = existing.get();
+                if (faculty != null) attendance.setFaculty(faculty);
                 attendance.setStatus(record.getStatus());
                 attendance.setRemarks(record.getRemarks());
             } else {
@@ -91,17 +108,26 @@ public class AttendanceService {
 
     @Transactional(readOnly = true)
     public double getAttendancePercentage(Long studentId, Long courseId) {
-        long total = attendanceRepository.countByStudentIdAndCourseId(studentId, courseId);
-        if (total == 0) return 0.0;
-        long present = attendanceRepository.countByStudentIdAndCourseIdAndStatus(
-                studentId, courseId, AttendanceStatus.PRESENT);
-        return (double) present / total * 100;
+        // Late counts as attended; excused classes are left out of the total
+        long excused = attendanceRepository.countByStudentIdAndCourseIdAndStatus(
+                studentId, courseId, AttendanceStatus.EXCUSED);
+        long total = attendanceRepository.countByStudentIdAndCourseId(studentId, courseId) - excused;
+        if (total <= 0) return 0.0;
+        long attended = attendanceRepository.countByStudentIdAndCourseIdAndStatus(studentId, courseId, AttendanceStatus.PRESENT)
+                + attendanceRepository.countByStudentIdAndCourseIdAndStatus(studentId, courseId, AttendanceStatus.LATE);
+        return Math.round((double) attended / total * 1000) / 10.0;
     }
 
     @Transactional(readOnly = true)
-    public List<AttendanceResponse> getByFacultyAndDate(Long facultyUserId, LocalDate date) {
-        Faculty faculty = facultyRepository.findByUserId(facultyUserId)
-                .orElseThrow(() -> new ResourceNotFoundException("Faculty not found"));
+    public List<AttendanceResponse> getByCourseAndDate(Long courseId, LocalDate date) {
+        currentUserService.assertCanManageCourse(courseId);
+        return attendanceRepository.findByCourseIdAndAttendanceDate(courseId, date)
+                .stream().map(this::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceResponse> getByFacultyAndDate(LocalDate date) {
+        Faculty faculty = currentUserService.getCurrentFaculty();
         return attendanceRepository.findByFacultyIdAndDate(faculty.getId(), date)
                 .stream().map(this::toResponse).toList();
     }

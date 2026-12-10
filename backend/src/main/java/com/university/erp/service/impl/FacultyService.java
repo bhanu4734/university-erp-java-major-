@@ -29,22 +29,25 @@ public class FacultyService {
 
     @Transactional
     public FacultyResponse create(FacultyRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new DuplicateResourceException("Email already registered: " + request.getEmail());
+        String email = request.getEmail().trim().toLowerCase();
+        String employeeId = request.getEmployeeId().trim();
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            throw new DuplicateResourceException("Email already registered: " + email);
         }
-        if (facultyRepository.existsByEmployeeId(request.getEmployeeId())) {
-            throw new DuplicateResourceException("Employee ID already exists: " + request.getEmployeeId());
+        if (facultyRepository.existsByEmployeeId(employeeId)) {
+            throw new DuplicateResourceException("Employee ID already exists: " + employeeId);
         }
 
         Department department = departmentRepository.findById(request.getDepartmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
-        String password = request.getPassword() != null ? request.getPassword() : "Faculty@123";
+        // A blank password used to be encoded as "" (account impossible to log into)
+        String password = isBlank(request.getPassword()) ? "Faculty@123" : validatePassword(request.getPassword());
 
         User user = User.builder()
-                .firstName(request.getFirstName())
-                .lastName(request.getLastName())
-                .email(request.getEmail())
+                .firstName(request.getFirstName().trim())
+                .lastName(request.getLastName().trim())
+                .email(email)
                 .password(passwordEncoder.encode(password))
                 .phone(request.getPhone())
                 .role(Role.FACULTY)
@@ -53,7 +56,7 @@ public class FacultyService {
 
         Faculty faculty = Faculty.builder()
                 .user(user)
-                .employeeId(request.getEmployeeId())
+                .employeeId(employeeId)
                 .department(department)
                 .designation(request.getDesignation())
                 .qualification(request.getQualification())
@@ -66,8 +69,8 @@ public class FacultyService {
 
     @Transactional(readOnly = true)
     public Page<FacultyResponse> getAll(String search, Pageable pageable) {
-        if (search != null && !search.isEmpty()) {
-            return facultyRepository.findBySearch(search, pageable).map(this::toResponse);
+        if (search != null && !search.isBlank()) {
+            return facultyRepository.findBySearch(search.trim(), pageable).map(this::toResponse);
         }
         return facultyRepository.findAll(pageable).map(this::toResponse);
     }
@@ -95,14 +98,27 @@ public class FacultyService {
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
         User user = faculty.getUser();
-        user.setFirstName(request.getFirstName());
-        user.setLastName(request.getLastName());
+
+        // Email and employee ID edits were silently dropped before.
+        String email = request.getEmail().trim().toLowerCase();
+        if (!email.equalsIgnoreCase(user.getEmail()) && userRepository.existsByEmailIgnoreCase(email)) {
+            throw new DuplicateResourceException("Email already registered: " + email);
+        }
+        String employeeId = request.getEmployeeId().trim();
+        if (!employeeId.equals(faculty.getEmployeeId()) && facultyRepository.existsByEmployeeId(employeeId)) {
+            throw new DuplicateResourceException("Employee ID already exists: " + employeeId);
+        }
+
+        user.setFirstName(request.getFirstName().trim());
+        user.setLastName(request.getLastName().trim());
+        user.setEmail(email);
         user.setPhone(request.getPhone());
-        if (request.getPassword() != null && !request.getPassword().isEmpty()) {
-            user.setPassword(passwordEncoder.encode(request.getPassword()));
+        if (!isBlank(request.getPassword())) {
+            user.setPassword(passwordEncoder.encode(validatePassword(request.getPassword())));
         }
         userRepository.save(user);
 
+        faculty.setEmployeeId(employeeId);
         faculty.setDepartment(department);
         faculty.setDesignation(request.getDesignation());
         faculty.setQualification(request.getQualification());
@@ -116,7 +132,21 @@ public class FacultyService {
     public void delete(Long id) {
         Faculty faculty = facultyRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Faculty", id));
-        facultyRepository.delete(faculty);
+        // Delete the login account as well (cascades to the faculty row and, via ON DELETE
+        // CASCADE, to their timetables/assignments/registrations). Previously the user row
+        // survived, so a deleted faculty member could still log in.
+        userRepository.delete(faculty.getUser());
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String validatePassword(String password) {
+        if (password.length() < 8) {
+            throw new IllegalArgumentException("Password must be at least 8 characters");
+        }
+        return password;
     }
 
     public FacultyResponse toResponse(Faculty faculty) {

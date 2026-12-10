@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class FacultyController {
 
     private final FacultyService facultyService;
+    private final com.university.erp.security.CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -39,7 +40,7 @@ public class FacultyController {
         Sort sort = sortDir.equalsIgnoreCase("desc")
                 ? Sort.by(sortBy).descending() : Sort.by(sortBy).ascending();
         return ResponseEntity.ok(ApiResponse.success(
-                facultyService.getAll(search, PageRequest.of(page, size, sort))));
+                facultyService.getAll(search, com.university.erp.util.Pages.of(page, size, sort))));
     }
 
     @GetMapping("/{id}")
@@ -51,6 +52,7 @@ public class FacultyController {
     @GetMapping("/by-user/{userId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
     public ResponseEntity<ApiResponse<FacultyResponse>> getByUserId(@PathVariable Long userId) {
+        currentUserService.assertSelfOrAdmin(userId);
         return ResponseEntity.ok(ApiResponse.success(facultyService.getByUserId(userId)));
     }
 

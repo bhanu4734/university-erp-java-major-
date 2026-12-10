@@ -7,6 +7,7 @@ import com.university.erp.dto.response.LibraryBookResponse;
 import com.university.erp.service.impl.LibraryService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.university.erp.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -24,6 +25,8 @@ public class LibraryController {
 
     private final LibraryService libraryService;
 
+    private final CurrentUserService currentUserService;
+
     // ── Books ──────────────────────────────────────────────────────────────
 
     @PostMapping("/books")
@@ -39,7 +42,7 @@ public class LibraryController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(ApiResponse.success(
-                libraryService.getAllBooks(search, PageRequest.of(page, size))));
+                libraryService.getAllBooks(search, com.university.erp.util.Pages.of(page, size))));
     }
 
     @GetMapping("/books/{id}")
@@ -63,8 +66,9 @@ public class LibraryController {
 
     // ── Issues ─────────────────────────────────────────────────────────────
 
+    /** Books are issued at the library counter, so only staff (ADMIN) can record an issue. */
     @PostMapping("/issue")
-    @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<BookIssueResponse>> issueBook(
             @RequestParam Long studentId, @RequestParam Long bookId) {
         return ResponseEntity.ok(ApiResponse.success(
@@ -81,6 +85,7 @@ public class LibraryController {
     @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<BookIssueResponse>>> getIssuesByStudent(
             @PathVariable Long studentId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(libraryService.getIssuesByStudent(studentId)));
     }
 
@@ -90,6 +95,6 @@ public class LibraryController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(ApiResponse.success(
-                libraryService.getAllActiveIssues(PageRequest.of(page, size))));
+                libraryService.getAllActiveIssues(com.university.erp.util.Pages.of(page, size))));
     }
 }

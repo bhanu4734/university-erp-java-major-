@@ -35,7 +35,7 @@ public class DepartmentController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(ApiResponse.success(
-                departmentService.getAll(search, PageRequest.of(page, size))));
+                departmentService.getAll(search, com.university.erp.util.Pages.of(page, size))));
     }
 
     @GetMapping("/all")

@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, Grid, Select, MenuItem, FormControl, InputLabel,
-  Chip, IconButton, Tooltip, Typography, Tabs, Tab } from '@mui/material'
+  TextField, Grid,
+  Chip, IconButton, Tooltip, Typography, Tabs, Tab, Autocomplete } from '@mui/material'
 import { Plus, Pencil, Trash2, BookOpen, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
 import { libraryAPI, studentsAPI } from '../../services/api'
+import { cleanPayload, errorMessage, formatCurrency, formatDate, isPastDate } from '../../utils/helpers'
 
 const EMPTY_BOOK = { isbn:'', title:'', author:'', category:'', publisher:'', publishYear:'', totalCopies:1 }
 
@@ -27,12 +28,16 @@ export default function LibraryPage() {
   const [saving, setSaving]   = useState(false)
   const [students, setStudents] = useState([])
   const [issueForm, setIssueForm] = useState({ studentId:'', bookId:'' })
+  const [availableBooks, setAvailableBooks] = useState([])
+  const [issuing, setIssuing] = useState(false)
 
   const loadBooks = useCallback(async () => {
     setLoading(true)
     try {
       const { data } = await libraryAPI.getBooks({ page, size, search: search || undefined })
       setBooks(data.data.content || []); setBTotal(data.data.totalElements || 0)
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load books'))
     } finally { setLoading(false) }
   }, [page, size, search])
 
@@ -41,11 +46,27 @@ export default function LibraryPage() {
     try {
       const { data } = await libraryAPI.getActiveIssues({ page, size })
       setIssues(data.data.content || []); setITotal(data.data.totalElements || 0)
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load issued books'))
     } finally { setLoading(false) }
   }, [page, size])
 
   useEffect(() => { tab === 0 ? loadBooks() : loadIssues() }, [tab, loadBooks, loadIssues])
-  useEffect(() => { studentsAPI.getAll({ size: 300 }).then(r => setStudents(r.data.data.content || [])) }, [])
+  useEffect(() => {
+    studentsAPI.getAll({ size: 500, sortBy: 'rollNumber' })
+      .then(r => setStudents(r.data.data.content || []))
+      .catch(() => toast.error('Could not load students'))
+  }, [])
+
+  // The issue dialog lists every available book, not just the current table page
+  const openIssue = async () => {
+    setIssueForm({ studentId: '', bookId: '' })
+    setIssueOpen(true)
+    try {
+      const { data } = await libraryAPI.getBooks({ page: 0, size: 500 })
+      setAvailableBooks((data.data.content || []).filter(b => b.availableCopies > 0))
+    } catch (e) { toast.error(errorMessage(e, 'Could not load books')) }
+  }
 
   const openCreate = () => { setEditing(null); setForm(EMPTY_BOOK); setOpen(true) }
   const openEdit   = (row) => {
@@ -56,27 +77,59 @@ export default function LibraryPage() {
   }
 
   const handleSave = async () => {
+    if (!form.isbn.trim() || !form.title.trim() || !form.author.trim()) {
+      toast.error('ISBN, title and author are required'); return
+    }
+    if (Number(form.totalCopies) < 1) { toast.error('Total copies must be at least 1'); return }
+    const payload = cleanPayload({
+      ...form,
+      totalCopies: Number(form.totalCopies),
+      publishYear: form.publishYear === '' ? null : Number(form.publishYear),
+    })
     setSaving(true)
     try {
-      if (editing) await libraryAPI.updateBook(editing.id, form)
-      else          await libraryAPI.addBook(form)
+      if (editing) await libraryAPI.updateBook(editing.id, payload)
+      else          await libraryAPI.addBook(payload)
       toast.success(editing ? 'Book updated' : 'Book added')
       setOpen(false); loadBooks()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the book')) }
     finally { setSaving(false) }
   }
 
+  const handleDelete = async (id) => {
+    if (!window.confirm('Delete this book from the catalogue?')) return
+    try { await libraryAPI.deleteBook(id); toast.success('Book deleted'); loadBooks() }
+    catch (e) { toast.error(errorMessage(e, 'Could not delete the book')) }
+  }
+
   const handleIssue = async () => {
+    if (!issueForm.studentId || !issueForm.bookId) { toast.error('Select a student and a book'); return }
+    setIssuing(true)
     try {
       await libraryAPI.issueBook(issueForm.studentId, issueForm.bookId)
-      toast.success('Book issued'); setIssueOpen(false); loadBooks(); loadIssues()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+      toast.success('Book issued'); setIssueOpen(false)
+      tab === 0 ? loadBooks() : loadIssues()
+      if (tab === 0) loadIssuesCount()
+    } catch (e) { toast.error(errorMessage(e, 'Could not issue the book')) }
+    finally { setIssuing(false) }
   }
 
   const handleReturn = async (id) => {
-    try { await libraryAPI.returnBook(id); toast.success('Book returned'); loadIssues(); loadBooks() }
-    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    try {
+      const { data } = await libraryAPI.returnBook(id)
+      const fine = data.data?.fineAmount
+      toast.success(fine > 0 ? `Book returned. Late fine: ${formatCurrency(fine)}` : 'Book returned')
+      loadIssues()
+    } catch (e) { toast.error(errorMessage(e, 'Could not return the book')) }
   }
+
+  // Keeps the "Active Issues (n)" tab label correct while the books tab is open
+  const loadIssuesCount = useCallback(() => {
+    libraryAPI.getActiveIssues({ page: 0, size: 1 })
+      .then(r => setITotal(r.data.data.totalElements || 0))
+      .catch(() => {})
+  }, [])
+  useEffect(() => { loadIssuesCount() }, [loadIssuesCount])
 
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
 
@@ -102,7 +155,7 @@ export default function LibraryPage() {
       render: r => (
         <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'center' }}>
           <Tooltip title="Edit"><IconButton size="small" onClick={() => openEdit(r)} sx={{ color: '#4F46E5', '&:hover': { bgcolor: '#EEF2FF' } }}><Pencil size={15} /></IconButton></Tooltip>
-          <Tooltip title="Delete"><IconButton size="small" onClick={async () => { if (!window.confirm('Delete?')) return; await libraryAPI.deleteBook(r.id); loadBooks() }}
+          <Tooltip title="Delete"><IconButton size="small" onClick={() => handleDelete(r.id)}
             sx={{ color: '#EF4444', '&:hover': { bgcolor: '#FEE2E2' } }}><Trash2 size={15} /></IconButton></Tooltip>
         </Box>
       )},
@@ -115,10 +168,14 @@ export default function LibraryPage() {
     { id: 'bookTitle', label: 'Book', minWidth: 180,
       render: r => <Typography sx={{ fontWeight: 600, fontSize: '0.875rem' }}>{r.bookTitle}</Typography> },
     { id: 'issueDate', label: 'Issue Date', minWidth: 110,
-      render: r => <Typography sx={{ fontSize: '0.85rem' }}>{r.issueDate}</Typography> },
+      render: r => <Typography sx={{ fontSize: '0.85rem' }}>{formatDate(r.issueDate)}</Typography> },
     { id: 'dueDate', label: 'Due Date', minWidth: 110,
-      render: r => <Typography sx={{ fontSize: '0.85rem', color: new Date(r.dueDate) < new Date() ? '#EF4444' : '#111827' }}>
-        {r.dueDate}
+      render: r => <Typography sx={{ fontSize: '0.85rem', color: isPastDate(r.dueDate) ? '#EF4444' : '#111827' }}>
+        {formatDate(r.dueDate)}
+      </Typography> },
+    { id: 'fineAmount', label: 'Fine', minWidth: 80,
+      render: r => <Typography sx={{ fontSize: '0.85rem', fontWeight: 600, color: r.fineAmount > 0 ? '#EF4444' : '#9CA3AF' }}>
+        {r.fineAmount > 0 ? formatCurrency(r.fineAmount) : '—'}
       </Typography> },
     { id: 'actions', label: 'Return', minWidth: 80, align: 'center',
       render: r => <Tooltip title="Mark Returned"><IconButton size="small" onClick={() => handleReturn(r.id)}
@@ -130,7 +187,7 @@ export default function LibraryPage() {
       <PageHeader title="Library" subtitle="Manage books and issue records"
         actions={
           <Box sx={{ display: 'flex', gap: 1.5 }}>
-            <Button variant="outlined" startIcon={<BookOpen size={16} />} onClick={() => setIssueOpen(true)}
+            <Button variant="outlined" startIcon={<BookOpen size={16} />} onClick={openIssue}
               sx={{ borderRadius: '10px' }}>Issue Book</Button>
             <Button variant="contained" startIcon={<Plus size={16} />} onClick={openCreate}>Add Book</Button>
           </Box>
@@ -159,10 +216,11 @@ export default function LibraryPage() {
         <DialogTitle sx={{ fontWeight: 700 }}>{editing ? 'Edit Book' : 'Add Book'}</DialogTitle>
         <DialogContent sx={{ pt: '12px !important' }}>
           <Grid container spacing={2}>
-            <Grid item xs={12}><TextField fullWidth label="ISBN" value={form.isbn} onChange={set('isbn')} required disabled={!!editing} /></Grid>
+            <Grid item xs={12}><TextField fullWidth label="ISBN" value={form.isbn} onChange={set('isbn')} required inputProps={{ maxLength: 20 }} /></Grid>
             <Grid item xs={12}><TextField fullWidth label="Title" value={form.title} onChange={set('title')} required /></Grid>
             <Grid item xs={8}><TextField fullWidth label="Author" value={form.author} onChange={set('author')} required /></Grid>
-            <Grid item xs={4}><TextField fullWidth label="Total Copies" value={form.totalCopies} onChange={set('totalCopies')} type="number" /></Grid>
+            <Grid item xs={4}><TextField fullWidth label="Total Copies" value={form.totalCopies} onChange={set('totalCopies')} type="number" inputProps={{ min: 1 }}
+              helperText={editing ? `${editing.totalCopies - editing.availableCopies} currently issued` : ''} /></Grid>
             <Grid item xs={6}><TextField fullWidth label="Category" value={form.category} onChange={set('category')} /></Grid>
             <Grid item xs={6}><TextField fullWidth label="Publish Year" value={form.publishYear} onChange={set('publishYear')} type="number" /></Grid>
             <Grid item xs={12}><TextField fullWidth label="Publisher" value={form.publisher} onChange={set('publisher')} /></Grid>
@@ -178,22 +236,30 @@ export default function LibraryPage() {
       <Dialog open={issueOpen} onClose={() => setIssueOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700 }}>Issue Book</DialogTitle>
         <DialogContent sx={{ pt: '12px !important', display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <FormControl fullWidth>
-            <InputLabel>Student</InputLabel>
-            <Select value={issueForm.studentId} onChange={e => setIssueForm(f => ({ ...f, studentId: e.target.value }))} label="Student">
-              {students.map(s => <MenuItem key={s.id} value={s.id}>{s.firstName} {s.lastName} ({s.rollNumber})</MenuItem>)}
-            </Select>
-          </FormControl>
-          <FormControl fullWidth>
-            <InputLabel>Book</InputLabel>
-            <Select value={issueForm.bookId} onChange={e => setIssueForm(f => ({ ...f, bookId: e.target.value }))} label="Book">
-              {books.filter(b => b.availableCopies > 0).map(b => <MenuItem key={b.id} value={b.id}>{b.title}</MenuItem>)}
-            </Select>
-          </FormControl>
+          <Autocomplete
+            options={students}
+            value={students.find(s => s.id === issueForm.studentId) || null}
+            onChange={(_, s) => setIssueForm(f => ({ ...f, studentId: s ? s.id : '' }))}
+            getOptionLabel={s => `${s.firstName} ${s.lastName} (${s.rollNumber})`}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            renderInput={params => <TextField {...params} label="Student" required />}
+          />
+          <Autocomplete
+            options={availableBooks}
+            value={availableBooks.find(b => b.id === issueForm.bookId) || null}
+            onChange={(_, b) => setIssueForm(f => ({ ...f, bookId: b ? b.id : '' }))}
+            getOptionLabel={b => `${b.title} (${b.availableCopies} available)`}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            noOptionsText="No books available"
+            renderInput={params => <TextField {...params} label="Book" required />}
+          />
+          <Typography sx={{ fontSize: '0.78rem', color: '#9CA3AF' }}>
+            Loan period is 14 days. Late returns are fined ₹5 per day.
+          </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 3 }}>
           <Button onClick={() => setIssueOpen(false)} sx={{ color: '#6B7280' }}>Cancel</Button>
-          <Button variant="contained" onClick={handleIssue}>Issue</Button>
+          <Button variant="contained" onClick={handleIssue} disabled={issuing}>{issuing ? 'Issuing…' : 'Issue'}</Button>
         </DialogActions>
       </Dialog>
     </Box>

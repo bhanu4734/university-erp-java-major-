@@ -29,8 +29,8 @@ public class NotificationService {
     @Transactional
     public NotificationResponse create(NotificationRequest request) {
         Notification notification = Notification.builder()
-                .title(request.getTitle())
-                .message(request.getMessage())
+                .title(request.getTitle().trim())
+                .message(request.getMessage().trim())
                 .targetRole(request.getTargetRole())
                 .important(request.isImportant())
                 .active(true)
@@ -60,8 +60,8 @@ public class NotificationService {
     public NotificationResponse update(Long id, NotificationRequest request) {
         Notification notification = notificationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Notification", id));
-        notification.setTitle(request.getTitle());
-        notification.setMessage(request.getMessage());
+        notification.setTitle(request.getTitle().trim());
+        notification.setMessage(request.getMessage().trim());
         notification.setTargetRole(request.getTargetRole());
         notification.setImportant(request.isImportant());
         notificationRepository.save(notification);
@@ -83,15 +83,27 @@ public class NotificationService {
                 .important(n.isImportant()).createdAt(n.getCreatedAt()).build();
     }
 
+    /** A notification the given user is allowed to see (admins see all; others only active ones for their role). */
+    @Transactional(readOnly = true)
+    public NotificationResponse getVisible(Long id, User user) {
+        return toResponse(findVisible(id, user));
+    }
+
+    private Notification findVisible(Long id, User user) {
+        Notification n = notificationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Notification", id));
+        if (user.getRole() == Role.ADMIN) return n;
+        boolean visible = n.isActive() && (n.getTargetRole() == null || n.getTargetRole() == user.getRole());
+        if (!visible) throw new ResourceNotFoundException("Notification", id);
+        return n;
+    }
+
     @Transactional
-    public void markAsRead(Long userId, Long notificationId) {
-        if (notificationReadRepository.existsByUserIdAndNotificationId(userId, notificationId)) {
+    public void markAsRead(User user, Long notificationId) {
+        if (notificationReadRepository.existsByUserIdAndNotificationId(user.getId(), notificationId)) {
             return;
         }
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        Notification notification = notificationRepository.findById(notificationId)
-                .orElseThrow(() -> new ResourceNotFoundException("Notification", notificationId));
+        Notification notification = findVisible(notificationId, user);
         NotificationRead read = NotificationRead.builder()
                 .user(user)
                 .notification(notification)
@@ -104,8 +116,9 @@ public class NotificationService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         List<Notification> list = notificationRepository.findByRoleOrGlobal(user.getRole(), org.springframework.data.domain.Pageable.unpaged()).getContent();
+        java.util.Set<Long> alreadyRead = new java.util.HashSet<>(getReadNotificationIds(userId));
         for (Notification n : list) {
-            if (!notificationReadRepository.existsByUserIdAndNotificationId(userId, n.getId())) {
+            if (!alreadyRead.contains(n.getId())) {
                 NotificationRead read = NotificationRead.builder()
                         .user(user)
                         .notification(n)
@@ -126,13 +139,10 @@ public class NotificationService {
     public long getUnreadCount(Long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        long total;
-        if (user.getRole() == Role.ADMIN) {
-            total = notificationRepository.countByActiveTrue();
-        } else {
-            total = notificationRepository.countByActiveTrueAndTargetRoleOrTargetRoleIsNull(user.getRole());
-        }
-        long read = notificationReadRepository.findByUserId(userId).size();
+        // Count only notifications this user can actually see in their inbox, and subtract
+        // only reads of those same notifications (reads of deleted notices were subtracted too).
+        long total = notificationRepository.countVisibleForRole(user.getRole());
+        long read = notificationRepository.countReadVisibleForRole(userId, user.getRole());
         return Math.max(0, total - read);
     }
 }

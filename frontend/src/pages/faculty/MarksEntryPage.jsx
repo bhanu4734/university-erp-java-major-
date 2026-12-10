@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Box, Card, Typography, Button, Select, MenuItem,
   FormControl, InputLabel, TextField, Grid, Chip, CircularProgress, Alert } from '@mui/material'
-import { Save, BarChart3 } from 'lucide-react'
+import { Save } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import { marksAPI, coursesAPI, studentsAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
+
+const INTERNAL_MAX = 50
+const EXTERNAL_MAX = 100
+const TOTAL_MAX = INTERNAL_MAX + EXTERNAL_MAX
+const isBlank = (v) => v === '' || v === null || v === undefined
 
 export default function MarksEntryPage() {
   const [courses, setCourses]   = useState([])
@@ -15,36 +21,40 @@ export default function MarksEntryPage() {
   const [loading, setLoading]   = useState(false)
   const [saving, setSaving]     = useState(false)
 
+  // Only the courses this faculty member teaches
   useEffect(() => {
-    coursesAPI.getAll({ size: 100 }).then(r => setCourses(r.data.data.content || []))
+    coursesAPI.getMy()
+      .then(r => setCourses(r.data.data || []))
+      .catch(e => toast.error(errorMessage(e, 'Could not load your courses')))
   }, [])
 
-  useEffect(() => {
-    if (!courseId) return
-    const course = courses.find(c => c.id == courseId)
+  // Students registered for the course, with any marks already saved
+  const loadCourse = (id) => {
+    const course = courses.find(c => c.id === id)
     if (!course) return
     setSemester(course.semester)
     setLoading(true)
-    studentsAPI.getAll({ semester: course.semester, size: 200 })
-      .then(async r => {
-        const studs = r.data.data.content || []
-        setStudents(studs)
-        // Load existing marks
-        const existingRes = await marksAPI.getByCourse(courseId, { size: 200 }).catch(() => null)
-        const existingMarks = existingRes?.data?.data?.content || []
+    Promise.all([studentsAPI.getByCourse(id), marksAPI.getByCourse(id, { size: 500 })])
+      .then(([sRes, mRes]) => {
+        const studs = sRes.data.data || []
+        const existingMarks = mRes.data?.data?.content || []
         const init = {}
         studs.forEach(s => {
           const existing = existingMarks.find(m => m.studentId === s.id)
           init[s.id] = {
             internalMarks: existing?.internalMarks ?? '',
             externalMarks: existing?.externalMarks ?? '',
-            marksId: existing?.id || null
+            saved: !!existing,
           }
         })
+        setStudents(studs)
         setMarks(init)
       })
+      .catch(e => toast.error(errorMessage(e, 'Could not load students')))
       .finally(() => setLoading(false))
-  }, [courseId, courses])
+  }
+
+  useEffect(() => { if (courseId) loadCourse(courseId) }, [courseId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const setMark = (studentId, field, value) => {
     setMarks(prev => ({ ...prev, [studentId]: { ...prev[studentId], [field]: value } }))
@@ -56,15 +66,19 @@ export default function MarksEntryPage() {
     return i + e
   }
 
+  // Same scale as the server: percentage of the 150-mark total
   const calcGrade = (total) => {
-    if (total >= 90) return 'O'
-    if (total >= 80) return 'A+'
-    if (total >= 70) return 'A'
-    if (total >= 60) return 'B+'
-    if (total >= 50) return 'B'
-    if (total >= 40) return 'C'
+    const pct = total / TOTAL_MAX * 100
+    if (pct >= 90) return 'O'
+    if (pct >= 80) return 'A+'
+    if (pct >= 70) return 'A'
+    if (pct >= 60) return 'B+'
+    if (pct >= 50) return 'B'
+    if (pct >= 40) return 'C'
     return 'F'
   }
+
+  const outOfRange = (v, max) => !isBlank(v) && (Number(v) < 0 || Number(v) > max)
 
   const gradeColor = (g) => {
     if (!g) return '#9CA3AF'
@@ -76,24 +90,40 @@ export default function MarksEntryPage() {
 
   const handleSave = async () => {
     if (!courseId) return toast.error('Please select a course')
+    const invalid = students.find(s => {
+      const m = marks[s.id] || {}
+      return outOfRange(m.internalMarks, INTERNAL_MAX) || outOfRange(m.externalMarks, EXTERNAL_MAX)
+    })
+    if (invalid) return toast.error(`Marks out of range for ${invalid.rollNumber}`)
+    const toSave = students.filter(s => {
+      const m = marks[s.id]
+      return m && !(isBlank(m.internalMarks) && isBlank(m.externalMarks))
+    })
+    if (toSave.length === 0) return toast.error('Enter marks for at least one student')
+
     setSaving(true)
-    let saved = 0, failed = 0
-    for (const student of students) {
+    let saved = 0
+    const errors = []
+    for (const student of toSave) {
       const m = marks[student.id]
-      if (!m || (m.internalMarks === '' && m.externalMarks === '')) continue
       try {
         await marksAPI.create({
           studentId: student.id,
           courseId: Number(courseId),
-          internalMarks: parseFloat(m.internalMarks) || 0,
-          externalMarks: parseFloat(m.externalMarks) || 0,
-          semester: Number(semester)
+          // Blank stays blank (null) instead of being saved as 0
+          internalMarks: isBlank(m.internalMarks) ? null : Number(m.internalMarks),
+          externalMarks: isBlank(m.externalMarks) ? null : Number(m.externalMarks),
+          semester: Number(semester),
         })
         saved++
-      } catch { failed++ }
+      } catch (e) {
+        errors.push(`${student.rollNumber}: ${errorMessage(e, 'failed')}`)
+      }
     }
-    toast.success(`Saved ${saved} records${failed ? `, ${failed} failed` : ''}`)
+    if (saved) toast.success(`Saved marks for ${saved} student${saved === 1 ? '' : 's'}`)
+    if (errors.length) toast.error(errors.slice(0, 3).join('\n') + (errors.length > 3 ? `\n…and ${errors.length - 3} more` : ''))
     setSaving(false)
+    loadCourse(courseId)
   }
 
   return (
@@ -135,14 +165,14 @@ export default function MarksEntryPage() {
       ) : !courseId ? (
         <Alert severity="info" sx={{ borderRadius: '12px' }}>Select a course to enter marks.</Alert>
       ) : students.length === 0 ? (
-        <Alert severity="warning" sx={{ borderRadius: '12px' }}>No students found.</Alert>
+        <Alert severity="warning" sx={{ borderRadius: '12px' }}>No students have registered for this course yet.</Alert>
       ) : (
         <Card sx={{ borderRadius: '20px', border: '1px solid #F1F5F9', overflow: 'hidden', boxShadow: 'none' }}>
           {/* Header */}
           <Box sx={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr',
             gap: 2, px: 2.5, py: 1.5, bgcolor: '#F8FAFC',
             borderBottom: '1px solid #E5E7EB' }}>
-            {['Student', 'Internal (50)', 'External (100)', 'Total', 'Grade'].map(h => (
+            {['Student', `Internal (${INTERNAL_MAX})`, `External (${EXTERNAL_MAX})`, `Total (${TOTAL_MAX})`, 'Grade'].map(h => (
               <Typography key={h} sx={{ fontSize: '0.75rem', fontWeight: 600, color: '#6B7280',
                 textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</Typography>
             ))}
@@ -151,7 +181,8 @@ export default function MarksEntryPage() {
           {students.map((student, idx) => {
             const m = marks[student.id] || {}
             const total = calcTotal(m.internalMarks, m.externalMarks)
-            const grade = (m.internalMarks || m.externalMarks) ? calcGrade(total) : null
+            const hasMarks = !isBlank(m.internalMarks) || !isBlank(m.externalMarks)
+            const grade = hasMarks ? calcGrade(total) : null
 
             return (
               <Box key={student.id} sx={{
@@ -166,19 +197,21 @@ export default function MarksEntryPage() {
                   </Typography>
                   <Typography sx={{ fontSize: '0.75rem', color: '#9CA3AF' }}>{student.rollNumber}</Typography>
                 </Box>
-                <TextField size="small" type="number" value={m.internalMarks || ''}
+                <TextField size="small" type="number" value={m.internalMarks ?? ''}
                   onChange={e => setMark(student.id, 'internalMarks', e.target.value)}
-                  inputProps={{ min: 0, max: 50, step: 0.5 }}
+                  error={outOfRange(m.internalMarks, INTERNAL_MAX)}
+                  inputProps={{ min: 0, max: INTERNAL_MAX, step: 0.5 }}
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' }, '& input': { py: '8px', px: '10px', fontSize: '0.875rem' } }}
                 />
-                <TextField size="small" type="number" value={m.externalMarks || ''}
+                <TextField size="small" type="number" value={m.externalMarks ?? ''}
                   onChange={e => setMark(student.id, 'externalMarks', e.target.value)}
-                  inputProps={{ min: 0, max: 100, step: 0.5 }}
+                  error={outOfRange(m.externalMarks, EXTERNAL_MAX)}
+                  inputProps={{ min: 0, max: EXTERNAL_MAX, step: 0.5 }}
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' }, '& input': { py: '8px', px: '10px', fontSize: '0.875rem' } }}
                 />
                 <Typography sx={{ fontWeight: 700, fontSize: '0.9rem',
                   color: grade ? gradeColor(grade) : '#9CA3AF' }}>
-                  {(m.internalMarks || m.externalMarks) ? total.toFixed(1) : '—'}
+                  {hasMarks ? total.toFixed(1) : '—'}
                 </Typography>
                 <Box>
                   {grade && (

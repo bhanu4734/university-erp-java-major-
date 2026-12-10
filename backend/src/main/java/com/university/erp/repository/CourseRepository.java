@@ -19,7 +19,11 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
 
     boolean existsByCourseCode(String courseCode);
 
+    long countByActiveTrue();
+
     List<Course> findBySemester(Integer semester);
+
+    List<Course> findBySemesterAndActiveTrue(Integer semester);
 
     Page<Course> findByDepartment(Department department, Pageable pageable);
 

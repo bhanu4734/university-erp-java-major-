@@ -1,12 +1,13 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
-  Chip, IconButton, Tooltip, Typography, Card, CardContent } from '@mui/material'
+  Chip, IconButton, Tooltip, Typography } from '@mui/material'
 import { Plus, Pencil, Trash2, Clock } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
 import { timetableAPI, coursesAPI, facultyAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
 
 const DAYS = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY']
 const DAY_COLORS = { MONDAY:'#EEF2FF', TUESDAY:'#DBEAFE', WEDNESDAY:'#CCFBF1',
@@ -15,8 +16,8 @@ const EMPTY = { courseId:'', facultyId:'', classroom:'', day:'MONDAY',
   startTime:'09:00', endTime:'10:00', semester:1, section:'' }
 
 export default function TimetablePage() {
-  const [rows, setRows]       = useState([])
-  const [total, setTotal]     = useState(0)
+  const [allRows, setAllRows] = useState([])
+  const [semFilter, setSemFilter] = useState('')
   const [page, setPage]       = useState(0)
   const [size, setSize]       = useState(20)
   const [loading, setLoading] = useState(false)
@@ -30,17 +31,27 @@ export default function TimetablePage() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await Promise.all(DAYS.map(d => timetableAPI.getByDay(d).catch(() => ({ data: { data: [] } }))))
-      const all = res.flatMap(r => r.data.data || [])
-      setRows(all); setTotal(all.length)
+      const { data } = await timetableAPI.getAll()
+      setAllRows(data.data || [])
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load the timetable'))
     } finally { setLoading(false) }
-  }, [page, size])
+  }, [])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
-    coursesAPI.getAll({ size: 200 }).then(r => setCourses(r.data.data.content || []))
-    facultyAPI.getAll({ size: 200 }).then(r => setFaculty(r.data.data.content || []))
+    coursesAPI.getAll({ size: 500, sortBy: 'courseCode' })
+      .then(r => setCourses((r.data.data.content || []).filter(c => c.active !== false)))
+      .catch(() => toast.error('Could not load courses'))
+    facultyAPI.getAll({ size: 500 })
+      .then(r => setFaculty(r.data.data.content || []))
+      .catch(() => toast.error('Could not load faculty'))
   }, [])
+
+  // The API returns the whole (sorted) timetable; filter and page it here
+  const filtered = useMemo(() => allRows.filter(r => !semFilter || r.semester === semFilter), [allRows, semFilter])
+  const rows = filtered.slice(page * size, page * size + size)
+  const total = filtered.length
 
   const openCreate = () => { setEditing(null); setForm(EMPTY); setOpen(true) }
   const openEdit   = (row) => {
@@ -53,20 +64,30 @@ export default function TimetablePage() {
   }
 
   const handleSave = async () => {
+    if (!form.courseId || !form.facultyId) { toast.error('Course and faculty are required'); return }
+    if (form.endTime <= form.startTime) { toast.error('End time must be after start time'); return }
+    const payload = { ...form, semester: Number(form.semester),
+      classroom: form.classroom.trim() || null, section: form.section.trim().toUpperCase() || null }
     setSaving(true)
     try {
-      if (editing) await timetableAPI.update(editing.id, form)
-      else          await timetableAPI.create(form)
-      toast.success(editing ? 'Updated' : 'Class added')
+      if (editing) await timetableAPI.update(editing.id, payload)
+      else          await timetableAPI.create(payload)
+      toast.success(editing ? 'Class updated' : 'Class added')
       setOpen(false); load()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the class')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this class?')) return
-    try { await timetableAPI.delete(id); toast.success('Deleted'); load() }
-    catch { toast.error('Failed') }
+    if (!window.confirm('Delete this class from the timetable?')) return
+    try { await timetableAPI.delete(id); toast.success('Class deleted'); load() }
+    catch (e) { toast.error(errorMessage(e, 'Could not delete the class')) }
+  }
+
+  // Picking a course fills in its semester
+  const setCourse = (e) => {
+    const c = courses.find(x => x.id === e.target.value)
+    setForm(f => ({ ...f, courseId: e.target.value, semester: c?.semester || f.semester }))
   }
 
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
@@ -110,7 +131,17 @@ export default function TimetablePage() {
   return (
     <Box className="page-fade-in">
       <PageHeader title="Timetable" subtitle="Manage class schedules"
-        actions={<Button variant="contained" startIcon={<Plus size={16} />} onClick={openCreate}>Add Class</Button>} />
+        actions={<>
+          <FormControl size="small" sx={{ minWidth: 140 }}>
+            <InputLabel>Semester</InputLabel>
+            <Select value={semFilter} label="Semester" onChange={e => { setSemFilter(e.target.value); setPage(0) }}
+              sx={{ borderRadius: '10px' }}>
+              <MenuItem value="">All semesters</MenuItem>
+              {[1,2,3,4,5,6,7,8].map(s => <MenuItem key={s} value={s}>Semester {s}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <Button variant="contained" startIcon={<Plus size={16} />} onClick={openCreate}>Add Class</Button>
+        </>} />
 
       <DataTable columns={columns} rows={rows} loading={loading} total={total}
         page={page} rowsPerPage={size} onPageChange={setPage}
@@ -123,7 +154,7 @@ export default function TimetablePage() {
             <Grid item xs={12}>
               <FormControl fullWidth required>
                 <InputLabel>Course</InputLabel>
-                <Select value={form.courseId} onChange={set('courseId')} label="Course">
+                <Select value={form.courseId} onChange={setCourse} label="Course">
                   {courses.map(c => <MenuItem key={c.id} value={c.id}>{c.courseCode} – {c.courseName}</MenuItem>)}
                 </Select>
               </FormControl>

@@ -24,7 +24,7 @@ export default function NotFoundPage() {
           Page not found
         </Typography>
         <Typography sx={{ color: '#6B7280', mb: 4, maxWidth: 360, mx: 'auto' }}>
-          The page you're looking for doesn't exist or has been moved.
+          The page you&rsquo;re looking for doesn&rsquo;t exist or has been moved.
         </Typography>
         <Button variant="contained" startIcon={<Home size={16} />}
           onClick={() => navigate('/')}

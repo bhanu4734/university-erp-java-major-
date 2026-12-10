@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Box, Grid, Card, Typography, Chip, LinearProgress, CircularProgress, List } from '@mui/material'
-import { CheckCircle, Clock, DollarSign, BookOpen, Bell, BarChart3, FileText } from 'lucide-react'
+import { Box, Grid, Card, Typography, Chip, CircularProgress } from '@mui/material'
+import { IndianRupee, BookOpen, Bell, BarChart3, FileText } from 'lucide-react'
 import { Line } from 'react-chartjs-2'
 import { Chart, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler } from 'chart.js'
 import PageHeader from '../../components/common/PageHeader'
 import StatCard from '../../components/common/StatCard'
-import { studentsAPI, attendanceAPI, marksAPI, feesAPI,
+import { studentsAPI, marksAPI, feesAPI,
   libraryAPI, notificationsAPI, assignmentsAPI } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
+import { formatCurrency, formatDate } from '../../utils/helpers'
 
 Chart.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
 
@@ -23,9 +24,8 @@ export default function StudentDashboard() {
   const [loading, setLoading]         = useState(true)
 
   useEffect(() => {
-    if (!user?.userId) return
     Promise.all([
-      studentsAPI.getByUser(user.userId).catch(() => null),
+      studentsAPI.getMe().catch(() => null),
       notificationsAPI.getMy({ size: 5 }).catch(() => null),
       assignmentsAPI.getUpcoming().catch(() => null),
     ]).then(([student, notifs, asgn]) => {
@@ -33,9 +33,9 @@ export default function StudentDashboard() {
       setStudentInfo(s)
       setNotifications(notifs?.data?.data?.content || [])
       setAssignments(asgn?.data?.data || [])
-      if (s?.id) {
-        Promise.all([
-          feesAPI.getByStudent(s.id).catch(() => null),
+      if (!s?.id) return
+      return Promise.all([
+          feesAPI.getMy().catch(() => null),
           libraryAPI.getStudentIssues(s.id).catch(() => null),
           marksAPI.getByStudent(s.id).catch(() => null),
         ]).then(([f, lib, m]) => {
@@ -45,13 +45,18 @@ export default function StudentDashboard() {
           setTotalFine(list.reduce((sum, b) => sum + (b.fineAmount || 0), 0))
           setMarks(m?.data?.data || [])
         })
-      }
     }).finally(() => setLoading(false))
-  }, [user])
+  }, [])
 
-  const pendingFees = fees.filter(f => f.paymentStatus === 'PENDING' || f.paymentStatus === 'OVERDUE').length
+  // Outstanding fee amount (unpaid + remainder of part payments)
+  const dueAmount = fees.reduce((sum, f) => {
+    if (f.paymentStatus === 'PENDING' || f.paymentStatus === 'OVERDUE') return sum + (f.amount || 0)
+    if (f.paymentStatus === 'PARTIAL') return sum + Math.max((f.amount || 0) - (f.paidAmount || 0), 0)
+    return sum
+  }, 0)
+  // Average score as a percentage of the 150-mark total
   const avgMarks = marks.length
-    ? (marks.reduce((s, m) => s + (m.totalMarks || 0), 0) / marks.length).toFixed(1)
+    ? `${(marks.reduce((s, m) => s + (m.totalMarks || 0), 0) / marks.length / 150 * 100).toFixed(1)}%`
     : '—'
 
   const marksChartData = {
@@ -79,9 +84,9 @@ export default function StudentDashboard() {
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
         {[
-          { title: 'Avg Marks', value: avgMarks, icon: BarChart3, color: '#2563EB', bgColor: '#DBEAFE' },
-          { title: 'Pending Fees', value: pendingFees, icon: DollarSign, color: pendingFees > 0 ? '#EF4444' : '#10B981', bgColor: pendingFees > 0 ? '#FEE2E2' : '#D1FAE5' },
-          { title: 'Library Fine', value: `₹${totalFine}`, icon: DollarSign, color: totalFine > 0 ? '#EF4444' : '#10B981', bgColor: totalFine > 0 ? '#FEE2E2' : '#D1FAE5' },
+          { title: 'Avg Score', value: avgMarks, icon: BarChart3, color: '#2563EB', bgColor: '#DBEAFE' },
+          { title: 'Fees Due', value: formatCurrency(dueAmount), icon: IndianRupee, color: dueAmount > 0 ? '#EF4444' : '#10B981', bgColor: dueAmount > 0 ? '#FEE2E2' : '#D1FAE5' },
+          { title: 'Library Fine', value: formatCurrency(totalFine), icon: IndianRupee, color: totalFine > 0 ? '#EF4444' : '#10B981', bgColor: totalFine > 0 ? '#FEE2E2' : '#D1FAE5' },
           { title: 'Books Borrowed', value: books.length, icon: BookOpen, color: '#4F46E5', bgColor: '#EDE9FE' },
           { title: 'Upcoming Tasks', value: assignments.length, icon: FileText, color: '#F59E0B', bgColor: '#FEF3C7' },
         ].map((s, i) => (
@@ -132,7 +137,7 @@ export default function StudentDashboard() {
                   <Box>
                     <Typography sx={{ fontWeight: 600, fontSize: '0.85rem' }}>{n.title}</Typography>
                     <Typography sx={{ fontSize: '0.75rem', color: '#9CA3AF' }}>
-                      {new Date(n.createdAt).toLocaleDateString()}
+                      {formatDate(n.createdAt)}
                     </Typography>
                   </Box>
                 </Box>
@@ -157,7 +162,7 @@ export default function StudentDashboard() {
                     <Typography sx={{ fontWeight: 600, fontSize: '0.875rem' }}>{a.title}</Typography>
                     <Typography sx={{ fontSize: '0.75rem', color: '#6B7280' }}>{a.courseName}</Typography>
                   </Box>
-                  <Chip label={`Due: ${a.dueDate}`} size="small"
+                  <Chip label={`Due: ${formatDate(a.dueDate)}`} size="small"
                     sx={{ bgcolor: '#FEF3C7', color: '#D97706', fontWeight: 600, fontSize: '0.72rem' }} />
                 </Box>
               ))
@@ -169,7 +174,7 @@ export default function StudentDashboard() {
         <Grid item xs={12} md={6}>
           <Card sx={{ borderRadius: '20px', border: '1px solid #F1F5F9', p: 3, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-              <DollarSign size={18} color="#10B981" />
+              <IndianRupee size={18} color="#10B981" />
               <Typography variant="h6" sx={{ fontWeight: 700 }}>Fee Status</Typography>
             </Box>
             {fees.length === 0
@@ -181,10 +186,10 @@ export default function StudentDashboard() {
                     <Typography sx={{ fontWeight: 600, fontSize: '0.875rem' }}>
                       Sem {f.semester} – {f.feeType || 'Tuition Fee'}
                     </Typography>
-                    <Typography sx={{ fontSize: '0.75rem', color: '#6B7280' }}>₹{f.amount?.toLocaleString('en-IN')}</Typography>
+                    <Typography sx={{ fontSize: '0.75rem', color: '#6B7280' }}>{formatCurrency(f.amount)} · Due {formatDate(f.dueDate)}</Typography>
                   </Box>
                   <Chip label={f.paymentStatus} size="small"
-                    color={f.paymentStatus === 'PAID' ? 'success' : f.paymentStatus === 'OVERDUE' ? 'error' : 'warning'}
+                    color={f.paymentStatus === 'PAID' || f.paymentStatus === 'WAIVED' ? 'success' : f.paymentStatus === 'OVERDUE' ? 'error' : f.paymentStatus === 'PARTIAL' ? 'info' : 'warning'}
                     sx={{ fontWeight: 600, fontSize: '0.72rem' }} />
                 </Box>
               ))

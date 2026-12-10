@@ -1,7 +1,9 @@
 import axios from 'axios'
 
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: BASE_URL,
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
 })
@@ -16,27 +18,43 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 )
 
+export const clearSession = () => {
+  localStorage.removeItem('erp_token')
+  localStorage.removeItem('erp_refresh_token')
+  localStorage.removeItem('erp_user')
+  delete api.defaults.headers.common['Authorization']
+}
+
+// One refresh at a time: concurrent 401s all wait for the same refresh request
+let refreshPromise = null
+
+const refreshAccessToken = async () => {
+  const refreshToken = localStorage.getItem('erp_refresh_token')
+  if (!refreshToken) throw new Error('No refresh token')
+  const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken })
+  const { accessToken, refreshToken: rotated } = data.data
+  localStorage.setItem('erp_token', accessToken)
+  if (rotated) localStorage.setItem('erp_refresh_token', rotated)
+  api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
+  return accessToken
+}
+
 // Response interceptor – handle 401 / token refresh
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error.config
-    if (error.response?.status === 401 && !original._retry) {
+    const isAuthCall = original?.url?.startsWith('/auth/')
+    if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
       original._retry = true
       try {
-        const refreshToken = localStorage.getItem('erp_refresh_token')
-        if (!refreshToken) throw new Error('No refresh token')
-        const { data } = await axios.post('/api/auth/refresh', null, {
-          params: { refreshToken },
-        })
-        const newToken = data.data.accessToken
-        localStorage.setItem('erp_token', newToken)
-        api.defaults.headers.common['Authorization'] = `Bearer ${newToken}`
+        refreshPromise = refreshPromise || refreshAccessToken().finally(() => { refreshPromise = null })
+        const newToken = await refreshPromise
         original.headers['Authorization'] = `Bearer ${newToken}`
         return api(original)
       } catch {
-        localStorage.clear()
-        window.location.href = '/login'
+        clearSession()
+        if (window.location.pathname !== '/login') window.location.assign('/login')
       }
     }
     return Promise.reject(error)
@@ -52,8 +70,15 @@ export const authAPI = {
   register:(d) => api.post('/auth/register', d),
 }
 
+export const usersAPI = {
+  getMe:          ()  => api.get('/users/me'),
+  updateMe:       (d) => api.put('/users/me', d),
+  changePassword: (d) => api.put('/users/me/password', d),
+}
+
 export const studentsAPI = {
   getAll:   (params) => api.get('/students', { params }),
+  getMe:    ()       => api.get('/students/me'),
   getById:  (id)     => api.get(`/students/${id}`),
   getByUser:(uid)    => api.get(`/students/by-user/${uid}`),
   getByCourse:(cid)  => api.get(`/students/by-course/${cid}`),
@@ -97,6 +122,7 @@ export const attendanceAPI = {
   getPercentage:  (sid, cid)      => api.get(`/attendance/percentage/student/${sid}/course/${cid}`),
   getFacultyToday:()              => api.get('/attendance/faculty/today'),
   getFacultyByDate:(date)         => api.get('/attendance/faculty/date', { params: { date } }),
+  getByCourseAndDate:(cid, date)  => api.get(`/attendance/course/${cid}`, { params: { date } }),
 }
 
 export const marksAPI = {
@@ -111,6 +137,7 @@ export const marksAPI = {
 export const assignmentsAPI = {
   getAll:     (params) => api.get('/assignments', { params }),
   getMy:      (params) => api.get('/assignments/my', { params }),
+  getStudentMy:()      => api.get('/assignments/student/my'),
   getByCourse:(cid, p) => api.get(`/assignments/course/${cid}`, { params: p }),
   getUpcoming:()       => api.get('/assignments/upcoming'),
   getById:    (id)     => api.get(`/assignments/${id}`),
@@ -122,6 +149,7 @@ export const assignmentsAPI = {
 export const feesAPI = {
   getAll:      (params) => api.get('/fees', { params }),
   getByStudent:(sid)    => api.get(`/fees/student/${sid}`),
+  getMy:       ()       => api.get('/fees/my'),
   getById:     (id)     => api.get(`/fees/${id}`),
   create:      (d)      => api.post('/fees', d),
   update:      (id, d)  => api.put(`/fees/${id}`, d),
@@ -130,6 +158,7 @@ export const feesAPI = {
 }
 
 export const timetableAPI = {
+  getAll:            ()        => api.get('/timetables'),
   getMy:             ()        => api.get('/timetables/faculty/my'),
   getMyToday:        ()        => api.get('/timetables/faculty/my/today'),
   getBySemSection:   (sem, sec) => api.get(`/timetables/semester/${sem}/section/${sec}`),
@@ -182,4 +211,3 @@ export const submissionsAPI = {
   getByAssignment: (aid) => api.get(`/submissions/assignment/${aid}`),
   grade: (id, marks, feedback) => api.patch(`/submissions/${id}/grade`, null, { params: { marks, feedback } }),
 }
-// Trigger HMR update

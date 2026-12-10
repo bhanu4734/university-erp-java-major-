@@ -2,7 +2,11 @@ package com.university.erp.service.impl;
 
 import com.university.erp.dto.request.StudentRequest;
 import com.university.erp.dto.response.StudentResponse;
+import com.university.erp.entity.BookIssue;
 import com.university.erp.entity.Department;
+import com.university.erp.entity.LibraryBook;
+import com.university.erp.repository.BookIssueRepository;
+import com.university.erp.repository.LibraryBookRepository;
 import com.university.erp.entity.Student;
 import com.university.erp.entity.User;
 import com.university.erp.entity.enums.Role;
@@ -25,30 +29,38 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class StudentService {
 
+    private static final String DEFAULT_PASSWORD = "Student@123";
+    private static final int MIN_PASSWORD_LENGTH = 8;
+
     private final StudentRepository studentRepository;
     private final UserRepository userRepository;
     private final DepartmentRepository departmentRepository;
     private final StudentCourseRepository studentCourseRepository;
+    private final BookIssueRepository bookIssueRepository;
+    private final LibraryBookRepository libraryBookRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Transactional
     public StudentResponse create(StudentRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new DuplicateResourceException("Email already registered: " + request.getEmail());
+        String email = request.getEmail().trim().toLowerCase();
+        String rollNumber = request.getRollNumber().trim();
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            throw new DuplicateResourceException("Email already registered: " + email);
         }
-        if (studentRepository.existsByRollNumber(request.getRollNumber())) {
-            throw new DuplicateResourceException("Roll number already exists: " + request.getRollNumber());
+        if (studentRepository.existsByRollNumber(rollNumber)) {
+            throw new DuplicateResourceException("Roll number already exists: " + rollNumber);
         }
 
         Department department = departmentRepository.findById(request.getDepartmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
-        String password = request.getPassword() != null ? request.getPassword() : "Student@123";
+        // Blank password (the form's default) -> default password, instead of encoding ""
+        String password = isBlank(request.getPassword()) ? DEFAULT_PASSWORD : validatePassword(request.getPassword());
 
         User user = User.builder()
-                .firstName(request.getFirstName())
-                .lastName(request.getLastName())
-                .email(request.getEmail())
+                .firstName(request.getFirstName().trim())
+                .lastName(request.getLastName().trim())
+                .email(email)
                 .password(passwordEncoder.encode(password))
                 .phone(request.getPhone())
                 .role(Role.STUDENT)
@@ -57,7 +69,7 @@ public class StudentService {
 
         Student student = Student.builder()
                 .user(user)
-                .rollNumber(request.getRollNumber())
+                .rollNumber(rollNumber)
                 .department(department)
                 .semester(request.getSemester())
                 .section(request.getSection())
@@ -72,8 +84,8 @@ public class StudentService {
 
     @Transactional(readOnly = true)
     public Page<StudentResponse> getAll(String search, Long departmentId, Integer semester, Pageable pageable) {
-        if (search != null && !search.isEmpty()) {
-            return studentRepository.findBySearch(search, pageable).map(this::toResponse);
+        if (search != null && !search.isBlank()) {
+            return studentRepository.findBySearch(search.trim(), pageable).map(this::toResponse);
         }
         if (departmentId != null || semester != null) {
             return studentRepository.findByFilters(departmentId, semester, pageable).map(this::toResponse);
@@ -104,14 +116,27 @@ public class StudentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
         User user = student.getUser();
-        user.setFirstName(request.getFirstName());
-        user.setLastName(request.getLastName());
+
+        // Email and roll number were silently ignored on update before.
+        String email = request.getEmail().trim().toLowerCase();
+        if (!email.equalsIgnoreCase(user.getEmail()) && userRepository.existsByEmailIgnoreCase(email)) {
+            throw new DuplicateResourceException("Email already registered: " + email);
+        }
+        String rollNumber = request.getRollNumber().trim();
+        if (!rollNumber.equals(student.getRollNumber()) && studentRepository.existsByRollNumber(rollNumber)) {
+            throw new DuplicateResourceException("Roll number already exists: " + rollNumber);
+        }
+
+        user.setFirstName(request.getFirstName().trim());
+        user.setLastName(request.getLastName().trim());
+        user.setEmail(email);
         user.setPhone(request.getPhone());
-        if (request.getPassword() != null && !request.getPassword().isEmpty()) {
-            user.setPassword(passwordEncoder.encode(request.getPassword()));
+        if (!isBlank(request.getPassword())) {
+            user.setPassword(passwordEncoder.encode(validatePassword(request.getPassword())));
         }
         userRepository.save(user);
 
+        student.setRollNumber(rollNumber);
         student.setDepartment(department);
         student.setSemester(request.getSemester());
         student.setSection(request.getSection());
@@ -127,7 +152,18 @@ public class StudentService {
     public void delete(Long id) {
         Student student = studentRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Student", id));
-        studentRepository.delete(student);
+        // Return any books still on loan so the library's available-copy counts stay correct
+        for (BookIssue issue : bookIssueRepository.findByStudentIdAndReturned(id, false)) {
+            LibraryBook book = issue.getBook();
+            int available = book.getAvailableCopies() != null ? book.getAvailableCopies() : 0;
+            book.setAvailableCopies(available + 1);
+            book.setAvailability(true);
+            libraryBookRepository.save(book);
+        }
+        // Deleting only the student row left the login account behind: the "deleted" student
+        // could still sign in and the email could never be reused. Deleting the user cascades
+        // (JPA + ON DELETE CASCADE) to the student and all dependent records.
+        userRepository.delete(student.getUser());
     }
 
     public StudentResponse toResponse(Student student) {
@@ -149,10 +185,22 @@ public class StudentService {
                 .createdAt(student.getCreatedAt())
                 .build();
     }
+
     @Transactional(readOnly = true)
     public List<StudentResponse> getByCourseId(Long courseId) {
         return studentCourseRepository.findByCourseId(courseId).stream()
                 .map(sc -> toResponse(sc.getStudent()))
                 .collect(Collectors.toList());
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String validatePassword(String password) {
+        if (password.length() < MIN_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("Password must be at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+        return password;
     }
 }

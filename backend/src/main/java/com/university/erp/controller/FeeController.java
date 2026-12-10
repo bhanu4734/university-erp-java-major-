@@ -7,6 +7,7 @@ import com.university.erp.entity.enums.PaymentStatus;
 import com.university.erp.service.impl.FeeService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.university.erp.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -24,6 +25,8 @@ public class FeeController {
 
     private final FeeService feeService;
 
+    private final CurrentUserService currentUserService;
+
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<FeeResponse>> create(@Valid @RequestBody FeeRequest request) {
@@ -37,19 +40,30 @@ public class FeeController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(ApiResponse.success(
-                feeService.getAll(status, PageRequest.of(page, size))));
+                feeService.getAll(status, com.university.erp.util.Pages.of(page, size))));
+    }
+
+    /** The logged-in student's own fee statement. */
+    @GetMapping("/my")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<ApiResponse<List<FeeResponse>>> getMyFees() {
+        return ResponseEntity.ok(ApiResponse.success(
+                feeService.getByStudent(currentUserService.getCurrentStudent().getId())));
     }
 
     @GetMapping("/student/{studentId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<FeeResponse>>> getByStudent(@PathVariable Long studentId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(feeService.getByStudent(studentId)));
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
     public ResponseEntity<ApiResponse<FeeResponse>> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(ApiResponse.success(feeService.getById(id)));
+        FeeResponse fee = feeService.getById(id);
+        currentUserService.assertStudentAccess(fee.getStudentId());
+        return ResponseEntity.ok(ApiResponse.success(fee));
     }
 
     @PutMapping("/{id}")
@@ -59,13 +73,14 @@ public class FeeController {
         return ResponseEntity.ok(ApiResponse.success(feeService.update(id, request), "Fee updated"));
     }
 
+    /** Recording a payment is an accounts-office (admin) action only. */
     @PatchMapping("/{id}/pay")
-    @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<FeeResponse>> markAsPaid(
             @PathVariable Long id,
             @RequestParam(required = false) String transactionId) {
         return ResponseEntity.ok(ApiResponse.success(
-                feeService.markAsPaid(id, transactionId), "Fee marked as paid"));
+                feeService.markAsPaid(id, transactionId), "Payment recorded"));
     }
 
     @DeleteMapping("/{id}")

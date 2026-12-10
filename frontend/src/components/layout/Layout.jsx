@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { Box, Drawer, AppBar, Toolbar, Typography, IconButton,
          List, ListItem, ListItemButton, ListItemIcon, ListItemText,
-         Avatar, Menu, MenuItem, Divider, Badge, Tooltip, useTheme } from '@mui/material'
-import { Menu as MenuIcon, Bell, ChevronRight, LogOut, User, Settings } from 'lucide-react'
+         Avatar, Menu, MenuItem, Divider, Badge, Tooltip } from '@mui/material'
+import { Menu as MenuIcon, Bell, ChevronRight, LogOut, User } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '../../context/AuthContext'
 import { getNavItems } from './navConfig'
@@ -12,8 +12,7 @@ import { notificationsAPI } from '../../services/api'
 const DRAWER_WIDTH = 260
 
 export default function Layout() {
-  const theme    = useTheme()
-  const navigate = useNavigate()
+    const navigate = useNavigate()
   const location = useLocation()
   const { user, logout } = useAuth()
 
@@ -40,7 +39,8 @@ export default function Layout() {
     return () => clearInterval(interval)
   }, [user, location.pathname])
 
-  const DrawerContent = () => (
+  // A plain element, not a component defined inside Layout (that remounted the sidebar on every render)
+  const drawerContent = (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {/* Logo */}
       <Box sx={{ px: 3, py: 2.5, borderBottom: '1px solid #F1F5F9' }}>
@@ -142,7 +142,7 @@ export default function Layout() {
         '& .MuiDrawer-paper': { width: DRAWER_WIDTH, boxSizing: 'border-box',
           border: 'none', boxShadow: '1px 0 0 #F1F5F9', bgcolor: '#fff' },
       }}>
-        <DrawerContent />
+        {drawerContent}
       </Drawer>
 
       {/* Mobile Sidebar */}
@@ -150,7 +150,7 @@ export default function Layout() {
         onClose={() => setMobileOpen(false)}
         sx={{ display: { xs: 'block', md: 'none' },
           '& .MuiDrawer-paper': { width: DRAWER_WIDTH, bgcolor: '#fff' } }}>
-        <DrawerContent />
+        {drawerContent}
       </Drawer>
 
       {/* Main */}

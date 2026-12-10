@@ -26,14 +26,18 @@ public class StudentCourseService {
     private final StudentRepository studentRepository;
     private final CourseRepository courseRepository;
     private final FacultyRepository facultyRepository;
+    private final com.university.erp.repository.MarksRepository marksRepository;
+    private final com.university.erp.repository.TimetableRepository timetableRepository;
+
+    public static final int MAX_COURSES = 5;
 
     @Transactional
     public StudentCourseResponse register(Long studentId, StudentCourseRequest request) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
-        if (studentCourseRepository.countByStudentId(studentId) >= 5) {
-            throw new IllegalArgumentException("Cannot register for more than 5 courses");
+        if (studentCourseRepository.countByStudentId(studentId) >= MAX_COURSES) {
+            throw new IllegalArgumentException("Cannot register for more than " + MAX_COURSES + " courses");
         }
 
         if (studentCourseRepository.existsByStudentIdAndCourseId(studentId, request.getCourseId())) {
@@ -42,9 +46,17 @@ public class StudentCourseService {
 
         Course course = courseRepository.findById(request.getCourseId())
                 .orElseThrow(() -> new ResourceNotFoundException("Course", request.getCourseId()));
+        if (!course.isActive()) {
+            throw new IllegalArgumentException("This course is no longer offered");
+        }
 
         Faculty faculty = facultyRepository.findById(request.getFacultyId())
                 .orElseThrow(() -> new ResourceNotFoundException("Faculty", request.getFacultyId()));
+        // A student may only register under a faculty member who actually teaches the course
+        if (!timetableRepository.existsByFacultyIdAndCourseId(faculty.getId(), course.getId())) {
+            throw new IllegalArgumentException("The selected faculty member does not teach "
+                    + course.getCourseCode() + ". Choose an instructor from the course timetable.");
+        }
 
         StudentCourse sc = StudentCourse.builder()
                 .student(student)
@@ -65,14 +77,12 @@ public class StudentCourseService {
 
     @Transactional
     public void deregister(Long studentId, Long courseId) {
-        List<StudentCourse> list = studentCourseRepository.findByStudentId(studentId);
-        for (StudentCourse sc : list) {
-            if (sc.getCourse().getId().equals(courseId)) {
-                studentCourseRepository.delete(sc);
-                return;
-            }
+        StudentCourse sc = studentCourseRepository.findByStudentIdAndCourseId(studentId, courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Registration not found"));
+        if (marksRepository.findByStudentIdAndCourseId(studentId, courseId).isPresent()) {
+            throw new IllegalArgumentException("Marks have already been recorded for this course, so it can no longer be dropped");
         }
-        throw new ResourceNotFoundException("Registration not found");
+        studentCourseRepository.delete(sc);
     }
 
     private StudentCourseResponse toResponse(StudentCourse sc) {
@@ -82,6 +92,8 @@ public class StudentCourseService {
                 .courseId(sc.getCourse().getId())
                 .courseCode(sc.getCourse().getCourseCode())
                 .courseName(sc.getCourse().getCourseName())
+                .credits(sc.getCourse().getCredits())
+                .semester(sc.getCourse().getSemester())
                 .facultyId(sc.getFaculty().getId())
                 .facultyName(sc.getFaculty().getUser().getFirstName() + " " + sc.getFaculty().getUser().getLastName())
                 .build();

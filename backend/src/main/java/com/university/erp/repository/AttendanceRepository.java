@@ -25,6 +25,8 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
     Page<Attendance> findByCourseIdAndAttendanceDate(Long courseId, LocalDate date, Pageable pageable);
 
+    List<Attendance> findByCourseIdAndAttendanceDate(Long courseId, LocalDate date);
+
     @Query("SELECT COUNT(a) FROM Attendance a WHERE a.student.id = :studentId " +
            "AND a.course.id = :courseId AND a.status = :status")
     long countByStudentIdAndCourseIdAndStatus(@Param("studentId") Long studentId,
@@ -37,6 +39,18 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
     @Query("SELECT a FROM Attendance a WHERE a.faculty.id = :facultyId AND a.attendanceDate = :date")
     List<Attendance> findByFacultyIdAndDate(@Param("facultyId") Long facultyId,
                                              @Param("date") LocalDate date);
+
+    @Query("SELECT a.attendanceDate, " +
+           "SUM(CASE WHEN a.status IN (com.university.erp.entity.enums.AttendanceStatus.PRESENT, " +
+           "com.university.erp.entity.enums.AttendanceStatus.LATE) THEN 1 ELSE 0 END), " +
+           "COUNT(a) FROM Attendance a " +
+           "WHERE a.attendanceDate BETWEEN :startDate AND :endDate " +
+           "AND a.status <> com.university.erp.entity.enums.AttendanceStatus.EXCUSED " +
+           "GROUP BY a.attendanceDate ORDER BY a.attendanceDate")
+    List<Object[]> getOverallTrend(@Param("startDate") LocalDate startDate,
+                                   @Param("endDate") LocalDate endDate);
+
+    long countByStatus(AttendanceStatus status);
 
     @Query("SELECT a.attendanceDate, " +
            "SUM(CASE WHEN a.status = 'PRESENT' THEN 1 ELSE 0 END), " +

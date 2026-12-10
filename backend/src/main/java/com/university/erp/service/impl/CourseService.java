@@ -19,7 +19,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -33,16 +35,17 @@ public class CourseService {
 
     @Transactional
     public CourseResponse create(CourseRequest request) {
-        if (courseRepository.existsByCourseCode(request.getCourseCode())) {
-            throw new DuplicateResourceException("Course code already exists: " + request.getCourseCode());
+        String code = request.getCourseCode().trim();
+        if (courseRepository.existsByCourseCode(code)) {
+            throw new DuplicateResourceException("Course code already exists: " + code);
         }
 
         Department department = departmentRepository.findById(request.getDepartmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
         Course course = Course.builder()
-                .courseCode(request.getCourseCode())
-                .courseName(request.getCourseName())
+                .courseCode(code)
+                .courseName(request.getCourseName().trim())
                 .credits(request.getCredits())
                 .semester(request.getSemester())
                 .department(department)
@@ -56,8 +59,8 @@ public class CourseService {
 
     @Transactional(readOnly = true)
     public Page<CourseResponse> getAll(String search, Long departmentId, Integer semester, Pageable pageable) {
-        if (search != null && !search.isEmpty()) {
-            return courseRepository.findBySearch(search, pageable).map(this::toResponse);
+        if (search != null && !search.isBlank()) {
+            return courseRepository.findBySearch(search.trim(), pageable).map(this::toResponse);
         }
         if (departmentId != null || semester != null) {
             return courseRepository.findByFilters(departmentId, semester, pageable).map(this::toResponse);
@@ -67,7 +70,8 @@ public class CourseService {
 
     @Transactional(readOnly = true)
     public List<CourseResponse> getBySemester(Integer semester) {
-        return courseRepository.findBySemester(semester).stream().map(this::toResponse).toList();
+        // Only active courses: deactivated ones were still offered for registration
+        return courseRepository.findBySemesterAndActiveTrue(semester).stream().map(this::toResponse).toList();
     }
 
     @Transactional(readOnly = true)
@@ -85,12 +89,17 @@ public class CourseService {
         Department department = departmentRepository.findById(request.getDepartmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Department", request.getDepartmentId()));
 
-        course.setCourseCode(request.getCourseCode());
-        course.setCourseName(request.getCourseName());
+        String code = request.getCourseCode().trim();
+        if (!code.equals(course.getCourseCode()) && courseRepository.existsByCourseCode(code)) {
+            throw new DuplicateResourceException("Course code already exists: " + code);
+        }
+        course.setCourseCode(code);
+        course.setCourseName(request.getCourseName().trim());
         course.setCredits(request.getCredits());
         course.setSemester(request.getSemester());
         course.setDepartment(department);
         course.setDescription(request.getDescription());
+        if (request.getActive() != null) course.setActive(request.getActive());
         courseRepository.save(course);
 
         return toResponse(course);
@@ -105,7 +114,7 @@ public class CourseService {
     }
 
     public CourseResponse toResponse(Course course) {
-        int enrolled = studentCourseRepository != null ? studentCourseRepository.findByCourseId(course.getId()).size() : 0;
+        long enrolled = studentCourseRepository.countByCourseId(course.getId());
         return CourseResponse.builder()
                 .id(course.getId())
                 .courseCode(course.getCourseCode())
@@ -117,7 +126,7 @@ public class CourseService {
                 .description(course.getDescription())
                 .active(course.isActive())
                 .createdAt(course.getCreatedAt())
-                .enrolledCount(enrolled)
+                .enrolledCount((int) enrolled)
                 .build();
     }
 
@@ -125,9 +134,15 @@ public class CourseService {
     public List<CourseResponse> getCoursesByFacultyUserId(Long userId) {
         Faculty faculty = facultyRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Faculty not found"));
-        return timetableRepository.findByFacultyId(faculty.getId()).stream()
-                .map(t -> t.getCourse())
-                .distinct()
+        // Courses a faculty member teaches: timetable slots plus courses students registered
+        // for under them (previously only timetable slots counted, so attendance/marks pages
+        // showed nothing for faculty without a scheduled slot).
+        Map<Long, Course> courses = new LinkedHashMap<>();
+        timetableRepository.findByFacultyId(faculty.getId())
+                .forEach(t -> courses.putIfAbsent(t.getCourse().getId(), t.getCourse()));
+        studentCourseRepository.findByFacultyId(faculty.getId())
+                .forEach(sc -> courses.putIfAbsent(sc.getCourse().getId(), sc.getCourse()));
+        return courses.values().stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }

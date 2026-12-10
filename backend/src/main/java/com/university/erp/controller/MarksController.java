@@ -6,6 +6,7 @@ import com.university.erp.dto.response.MarksResponse;
 import com.university.erp.service.impl.MarksService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.university.erp.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -23,6 +24,8 @@ public class MarksController {
 
     private final MarksService marksService;
 
+    private final CurrentUserService currentUserService;
+
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
     public ResponseEntity<ApiResponse<MarksResponse>> create(@Valid @RequestBody MarksRequest request) {
@@ -32,6 +35,7 @@ public class MarksController {
     @GetMapping("/student/{studentId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<MarksResponse>>> getByStudent(@PathVariable Long studentId) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(marksService.getByStudent(studentId)));
     }
 
@@ -39,6 +43,7 @@ public class MarksController {
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     public ResponseEntity<ApiResponse<List<MarksResponse>>> getByStudentAndSemester(
             @PathVariable Long studentId, @PathVariable Integer semester) {
+        currentUserService.assertStudentAccess(studentId);
         return ResponseEntity.ok(ApiResponse.success(
                 marksService.getByStudentAndSemester(studentId, semester)));
     }
@@ -50,7 +55,7 @@ public class MarksController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
         return ResponseEntity.ok(ApiResponse.success(
-                marksService.getByCourse(courseId, PageRequest.of(page, size))));
+                marksService.getByCourse(courseId, com.university.erp.util.Pages.of(page, size))));
     }
 
     @PutMapping("/{id}")

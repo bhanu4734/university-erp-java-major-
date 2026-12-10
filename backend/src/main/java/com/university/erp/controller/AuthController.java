@@ -34,7 +34,12 @@ public class AuthController {
 
     @PostMapping("/refresh")
     @Operation(summary = "Refresh access token")
-    public ResponseEntity<ApiResponse<AuthResponse>> refresh(@RequestParam String refreshToken) {
-        return ResponseEntity.ok(ApiResponse.success(authService.refreshToken(refreshToken), "Token refreshed"));
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(
+            @RequestParam(required = false) String refreshToken,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        // Accept the token in the JSON body (preferred: keeps it out of URLs and access logs)
+        // or, for backwards compatibility, as a query parameter.
+        String token = body != null && body.get("refreshToken") != null ? body.get("refreshToken") : refreshToken;
+        return ResponseEntity.ok(ApiResponse.success(authService.refreshToken(token), "Token refreshed"));
     }
 }

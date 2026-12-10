@@ -1,12 +1,12 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, Grid, Chip, IconButton, Tooltip, Typography, LinearProgress } from '@mui/material'
-import { Plus, Pencil, Trash2, Building2 } from 'lucide-react'
+  TextField, Grid, Chip, IconButton, Tooltip, Typography } from '@mui/material'
+import { Plus, Pencil, Trash2, Building2, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
-import StatCard   from '../../components/common/StatCard'
 import { departmentsAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
 
 const EMPTY = { departmentName: '', description: '' }
 
@@ -28,6 +28,8 @@ export default function DepartmentsPage() {
       const { data } = await departmentsAPI.getAll({ page, size, search: search || undefined })
       setRows(data.data.content || [])
       setTotal(data.data.totalElements || 0)
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load data'))
     } finally { setLoading(false) }
   }, [page, size, search])
 
@@ -41,20 +43,29 @@ export default function DepartmentsPage() {
   }
 
   const handleSave = async () => {
+    if (!form.departmentName.trim()) { toast.error('Department name is required'); return }
+    const payload = { departmentName: form.departmentName.trim(), description: form.description.trim() || null }
     setSaving(true)
     try {
-      if (editing) await departmentsAPI.update(editing.id, form)
-      else          await departmentsAPI.create(form)
+      if (editing) await departmentsAPI.update(editing.id, payload)
+      else          await departmentsAPI.create(payload)
       toast.success(editing ? 'Department updated' : 'Department created')
       setOpen(false); load()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the department')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
     if (!window.confirm('Deactivate this department?')) return
-    try { await departmentsAPI.delete(id); toast.success('Deactivated'); load() }
-    catch { toast.error('Failed') }
+    try { await departmentsAPI.delete(id); toast.success('Department deactivated'); load() }
+    catch (e) { toast.error(errorMessage(e, 'Could not deactivate the department')) }
+  }
+
+  const handleReactivate = async (row) => {
+    try {
+      await departmentsAPI.update(row.id, { departmentName: row.departmentName, description: row.description, active: true })
+      toast.success('Department reactivated'); load()
+    } catch (e) { toast.error(errorMessage(e, 'Could not reactivate the department')) }
   }
 
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
@@ -76,10 +87,10 @@ export default function DepartmentsPage() {
         {r.description || '—'}
       </Typography> },
     { id: 'studentCount', label: 'Students', minWidth: 90, align: 'center',
-      render: r => <Chip label={r.studentCount} size="small"
+      render: r => <Chip label={r.studentCount ?? 0} size="small"
         sx={{ bgcolor: '#DBEAFE', color: '#2563EB', fontWeight: 700, fontSize: '0.8rem' }} /> },
     { id: 'facultyCount', label: 'Faculty', minWidth: 80, align: 'center',
-      render: r => <Chip label={r.facultyCount} size="small"
+      render: r => <Chip label={r.facultyCount ?? 0} size="small"
         sx={{ bgcolor: '#EDE9FE', color: '#4F46E5', fontWeight: 700, fontSize: '0.8rem' }} /> },
     { id: 'active', label: 'Status', minWidth: 90,
       render: r => <Chip label={r.active ? 'Active' : 'Inactive'} size="small"
@@ -90,8 +101,11 @@ export default function DepartmentsPage() {
         <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'center' }}>
           <Tooltip title="Edit"><IconButton size="small" onClick={() => openEdit(r)}
             sx={{ color: '#4F46E5', '&:hover': { bgcolor: '#EEF2FF' } }}><Pencil size={15} /></IconButton></Tooltip>
-          <Tooltip title="Deactivate"><IconButton size="small" onClick={() => handleDelete(r.id)}
-            sx={{ color: '#EF4444', '&:hover': { bgcolor: '#FEE2E2' } }}><Trash2 size={15} /></IconButton></Tooltip>
+          {r.active
+            ? <Tooltip title="Deactivate"><IconButton size="small" onClick={() => handleDelete(r.id)}
+                sx={{ color: '#EF4444', '&:hover': { bgcolor: '#FEE2E2' } }}><Trash2 size={15} /></IconButton></Tooltip>
+            : <Tooltip title="Reactivate"><IconButton size="small" onClick={() => handleReactivate(r)}
+                sx={{ color: '#10B981', '&:hover': { bgcolor: '#D1FAE5' } }}><RotateCcw size={15} /></IconButton></Tooltip>}
         </Box>
       )},
   ]

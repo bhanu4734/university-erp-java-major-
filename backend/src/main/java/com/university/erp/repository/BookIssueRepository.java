@@ -26,9 +26,15 @@ public interface BookIssueRepository extends JpaRepository<BookIssue, Long> {
     @Query("SELECT bi FROM BookIssue bi WHERE bi.returned = false AND bi.dueDate < :today")
     List<BookIssue> findOverdueIssues(@Param("today") LocalDate today);
 
+    @Query("SELECT bi FROM BookIssue bi WHERE bi.student.id = :studentId AND bi.returned = false AND bi.dueDate < :today")
+    List<BookIssue> findOverdueByStudent(@Param("studentId") Long studentId, @Param("today") LocalDate today);
+
     @Query("SELECT COUNT(bi) FROM BookIssue bi WHERE bi.student.id = :studentId AND bi.returned = false")
     long countActiveByStudent(@Param("studentId") Long studentId);
 
     @Query("SELECT COUNT(bi) FROM BookIssue bi WHERE bi.returned = false")
     long countAllActive();
+
+    @Query("SELECT COUNT(bi) FROM BookIssue bi WHERE bi.book.id = :bookId AND bi.returned = false")
+    long countActiveByBook(@Param("bookId") Long bookId);
 }

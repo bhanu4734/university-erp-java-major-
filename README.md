@@ -129,7 +129,7 @@ psql -U postgres -d university_erp -f backend/src/main/resources/schema.sql
 psql -U postgres -d university_erp -f backend/src/main/resources/sample_data.sql
 ```
 
-> Update `backend/src/main/resources/application.properties` with your PostgreSQL credentials if they differ from the defaults (`postgres` / `postgres`).
+> The backend reads its settings from environment variables (see `backend/.env.example`). Defaults: `DB_URL=jdbc:postgresql://localhost:5432/university_erp`, `DB_USERNAME=postgres`, `DB_PASSWORD=root`. Set `DB_PASSWORD` (and in production `JWT_SECRET`) to match your setup.
 
 ### 2. Backend Setup
 
@@ -162,10 +162,18 @@ After running `sample_data.sql`, you can log in with:
 | Role | Email | Password |
 |---|---|---|
 | Admin | `admin@university.edu` | `Admin@123` |
-| Faculty | `rajesh.kumar@university.edu` | `Admin@123` |
-| Student | `arjun.singh@student.university.edu` | `Admin@123` |
+| Faculty | `rajesh.kumar@university.edu` | `Faculty@123` |
+| Student | `arjun.singh@student.university.edu` | `Student@123` |
 
-> All seeded accounts share the same password hash for `Admin@123` for convenience in this sample dataset. Change passwords via the API/profile screen before using in any real environment.
+> Every seeded faculty account uses `Faculty@123` and every seeded student account uses `Student@123`. Change passwords from the **Profile** page before using the system for real.
+
+### Roles and rules (how the portal behaves)
+
+- **Registration** on the sign-up page creates **student** accounts only. Faculty and admin accounts are created by the administrator.
+- **Fees**: only the **admin** (accounts office) records payments: *Fee Management → Record payment*. A receipt number is generated if none is entered. Students see a read-only **Fee Statement** with dues, part payments, receipt numbers and payment dates. Unpaid fees past their due date become **OVERDUE** automatically (daily job, also run at start-up).
+- **Library**: books are issued and returned at the counter by the admin. A student can have at most 5 books on loan, and cannot borrow while any book is overdue. Late returns are fined ₹5/day.
+- **Courses**: students register for up to 5 courses of their semester, choosing an instructor who teaches the course in the timetable. A course cannot be dropped once marks are recorded.
+- **Faculty** can only mark attendance, enter marks, and post or grade assignments for the courses they teach. Attendance cannot be marked for future dates. *Late* counts as attended and *Excused* is left out of the percentage.
 
 ---
 

@@ -7,6 +7,7 @@ import com.university.erp.service.impl.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.university.erp.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -23,6 +24,8 @@ import java.util.List;
 public class StudentController {
 
     private final StudentService studentService;
+
+    private final CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -45,7 +48,7 @@ public class StudentController {
 
         Sort sort = sortDir.equalsIgnoreCase("desc")
                 ? Sort.by(sortBy).descending() : Sort.by(sortBy).ascending();
-        PageRequest pageable = PageRequest.of(page, size, sort);
+        PageRequest pageable = com.university.erp.util.Pages.of(page, size, sort);
         return ResponseEntity.ok(ApiResponse.success(
                 studentService.getAll(search, departmentId, semester, pageable)));
     }
@@ -54,13 +57,24 @@ public class StudentController {
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
     @Operation(summary = "Get student by ID")
     public ResponseEntity<ApiResponse<StudentResponse>> getById(@PathVariable Long id) {
+        currentUserService.assertStudentAccess(id);
         return ResponseEntity.ok(ApiResponse.success(studentService.getById(id)));
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Get the logged-in student's profile")
+    public ResponseEntity<ApiResponse<StudentResponse>> getMe() {
+        return ResponseEntity.ok(ApiResponse.success(
+                studentService.getByUserId(currentUserService.getCurrentUserId())));
     }
 
     @GetMapping("/by-user/{userId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
     @Operation(summary = "Get student by user ID")
     public ResponseEntity<ApiResponse<StudentResponse>> getByUserId(@PathVariable Long userId) {
+        // Students may only look up their own profile (this returned anyone's before)
+        currentUserService.assertSelfOrAdmin(userId);
         return ResponseEntity.ok(ApiResponse.success(studentService.getByUserId(userId)));
     }
 
@@ -84,6 +98,7 @@ public class StudentController {
     @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
     @Operation(summary = "Get students registered for a course")
     public ResponseEntity<ApiResponse<List<StudentResponse>>> getByCourse(@PathVariable Long courseId) {
+        currentUserService.assertCanManageCourse(courseId);
         return ResponseEntity.ok(ApiResponse.success(studentService.getByCourseId(courseId)));
     }
 }

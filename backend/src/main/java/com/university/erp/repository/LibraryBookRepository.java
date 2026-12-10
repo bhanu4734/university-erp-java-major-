@@ -17,6 +17,11 @@ public interface LibraryBookRepository extends JpaRepository<LibraryBook, Long> 
 
     boolean existsByIsbn(String isbn);
 
+    /** Row lock so concurrent issues cannot both take the last available copy. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM LibraryBook b WHERE b.id = :id")
+    Optional<LibraryBook> findByIdForUpdate(@Param("id") Long id);
+
     Page<LibraryBook> findByCategory(String category, Pageable pageable);
 
     Page<LibraryBook> findByAvailability(boolean availability, Pageable pageable);

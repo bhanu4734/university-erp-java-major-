@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
 import { facultyAPI, departmentsAPI, coursesAPI, timetableAPI } from '../../services/api'
+import { cleanPayload, errorMessage } from '../../utils/helpers'
 
 const DAYS = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY']
 const EMPTY = { firstName:'', lastName:'', email:'', password:'', phone:'',
@@ -41,13 +42,20 @@ export default function FacultyPage() {
       const { data } = await facultyAPI.getAll({ page, size, search: search || undefined })
       setRows(data.data.content || [])
       setTotal(data.data.totalElements || 0)
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load faculty'))
     } finally { setLoading(false) }
   }, [page, size, search])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
-    departmentsAPI.getAllList().then(r => setDepts(r.data.data || []))
-    coursesAPI.getAll({ size: 300 }).then(r => setCourses(r.data.data?.content || []))
+    departmentsAPI.getAllList()
+      .then(r => setDepts(r.data.data || []))
+      .catch(() => toast.error('Could not load departments'))
+    // Only active courses can be scheduled
+    coursesAPI.getAll({ size: 500, sortBy: 'courseCode' })
+      .then(r => setCourses((r.data.data?.content || []).filter(c => c.active !== false)))
+      .catch(() => toast.error('Could not load courses'))
   }, [])
 
   const openCreate = () => { setEditing(null); setForm(EMPTY); setOpen(true) }
@@ -56,25 +64,36 @@ export default function FacultyPage() {
     setForm({ firstName: row.firstName, lastName: row.lastName, email: row.email,
       password: '', phone: row.phone || '', employeeId: row.employeeId,
       departmentId: row.departmentId || '', designation: row.designation || '',
-      qualification: row.qualification || '', experience: row.experience || '' })
+      qualification: row.qualification || '', experience: row.experience ?? '' })
     setOpen(true)
   }
 
   const handleSave = async () => {
+    if (!form.firstName.trim() || !form.lastName.trim() || !form.email.trim() || !form.employeeId.trim() || !form.departmentId) {
+      toast.error('Please fill in all required fields'); return
+    }
+    if (form.password && form.password.length < 8) {
+      toast.error('Password must be at least 8 characters'); return
+    }
+    const payload = cleanPayload({
+      ...form,
+      email: form.email.trim().toLowerCase(),
+      experience: form.experience === '' ? null : Number(form.experience),
+    })
     setSaving(true)
     try {
-      if (editing) await facultyAPI.update(editing.id, form)
-      else          await facultyAPI.create(form)
+      if (editing) await facultyAPI.update(editing.id, payload)
+      else          await facultyAPI.create(payload)
       toast.success(editing ? 'Faculty updated' : 'Faculty created')
       setOpen(false); load()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the faculty member')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this faculty member?')) return
-    try { await facultyAPI.delete(id); toast.success('Deleted'); load() }
-    catch { toast.error('Delete failed') }
+    if (!window.confirm('Delete this faculty member and their login account?')) return
+    try { await facultyAPI.delete(id); toast.success('Faculty deleted'); load() }
+    catch (e) { toast.error(errorMessage(e, 'Delete failed')) }
   }
 
   const openAssignDialog = (row) => {
@@ -88,17 +107,22 @@ export default function FacultyPage() {
   }
 
   const handleAssignSave = async () => {
-    if (!assignForm.courseId || !assignForm.classroom || !assignForm.section) {
+    if (!assignForm.courseId || !assignForm.classroom.trim() || !assignForm.section.trim()) {
       toast.error('Please fill in all required fields')
+      return
+    }
+    if (assignForm.endTime <= assignForm.startTime) {
+      toast.error('End time must be after start time')
       return
     }
     setAssigning(true)
     try {
-      await timetableAPI.create(assignForm)
+      await timetableAPI.create({ ...assignForm, classroom: assignForm.classroom.trim(),
+        section: assignForm.section.trim().toUpperCase(), semester: Number(assignForm.semester) })
       toast.success('Subject assigned and scheduled successfully!')
       setAssignOpen(false)
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Failed to assign subject')
+      toast.error(errorMessage(e, 'Failed to assign subject'))
     } finally {
       setAssigning(false)
     }
@@ -162,7 +186,8 @@ export default function FacultyPage() {
 
       <DataTable columns={columns} rows={rows} loading={loading} total={total}
         page={page} rowsPerPage={size} onPageChange={setPage}
-        onRowsPerPageChange={v => { setSize(v); setPage(0) }} />
+        onRowsPerPageChange={v => { setSize(v); setPage(0) }}
+        onSearch={v => { setSearch(v); setPage(0) }} searchPlaceholder="Search by name, employee ID, email…" />
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth sx={{ '& .MuiDialog-paper': { borderRadius: '20px' } }}>
         <DialogTitle sx={{ fontWeight: 700 }}>{editing ? 'Edit Faculty Member' : 'New Faculty Member'}</DialogTitle>
@@ -177,11 +202,11 @@ export default function FacultyPage() {
             <Grid item xs={12}>
               <TextField fullWidth label="Email" type="email" value={form.email} onChange={set('email')} required />
             </Grid>
-            {!editing && (
-              <Grid item xs={12}>
-                <TextField fullWidth label="Password" type="password" value={form.password} onChange={set('password')} required />
-              </Grid>
-            )}
+            <Grid item xs={12}>
+              <TextField fullWidth label={editing ? 'New Password (leave blank to keep)' : 'Password'} type="password"
+                autoComplete="new-password" value={form.password} onChange={set('password')}
+                helperText={editing ? 'At least 8 characters' : 'At least 8 characters. Leave blank to use the default password.'} />
+            </Grid>
             <Grid item xs={6}>
               <TextField fullWidth label="Phone" value={form.phone} onChange={set('phone')} />
             </Grid>
@@ -200,7 +225,7 @@ export default function FacultyPage() {
               <TextField fullWidth label="Designation" value={form.designation} onChange={set('designation')} />
             </Grid>
             <Grid item xs={6}>
-              <TextField fullWidth label="Experience (Years)" type="number" value={form.experience} onChange={set('experience')} />
+              <TextField fullWidth label="Experience (Years)" type="number" value={form.experience} onChange={set('experience')} inputProps={{ min: 0, max: 70 }} />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="Qualification" value={form.qualification} onChange={set('qualification')} />

@@ -20,5 +20,13 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     long countByActiveTrue();
 
-    long countByActiveTrueAndTargetRoleOrTargetRoleIsNull(Role role);
+    // Derived-name version parsed as "(active AND role = ?) OR role IS NULL", which counted
+    // deactivated global notifications as unread.
+    @Query("SELECT COUNT(n) FROM Notification n WHERE n.active = true AND " +
+           "(n.targetRole IS NULL OR n.targetRole = :role)")
+    long countVisibleForRole(@Param("role") Role role);
+
+    @Query("SELECT COUNT(nr) FROM NotificationRead nr WHERE nr.user.id = :userId AND nr.notification.active = true AND " +
+           "(nr.notification.targetRole IS NULL OR nr.notification.targetRole = :role)")
+    long countReadVisibleForRole(@Param("userId") Long userId, @Param("role") Role role);
 }

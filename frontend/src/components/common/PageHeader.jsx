@@ -9,9 +9,9 @@ export default function PageHeader({ title, subtitle, actions, breadcrumbs }) {
           sx={{ mb: 0.5 }}>
           {breadcrumbs.map((b, i) =>
             i < breadcrumbs.length - 1
-              ? <Link key={b} href={b.href} underline="hover"
+              ? <Link key={b.label} href={b.href} underline="hover"
                   sx={{ fontSize: '0.8rem', color: '#6B7280', fontWeight: 500 }}>{b.label}</Link>
-              : <Typography key={b} sx={{ fontSize: '0.8rem', color: '#111827', fontWeight: 600 }}>
+              : <Typography key={b.label} sx={{ fontSize: '0.8rem', color: '#111827', fontWeight: 600 }}>
                   {b.label}
                 </Typography>
           )}

@@ -13,7 +13,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-import com.university.erp.security.jwt.JwtService;
+import com.university.erp.security.CurrentUserService;
 
 import java.util.List;
 
@@ -24,7 +24,7 @@ import java.util.List;
 public class CourseController {
 
     private final CourseService courseService;
-    private final JwtService jwtService;
+    private final CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -42,7 +42,7 @@ public class CourseController {
             @RequestParam(defaultValue = "courseCode") String sortBy) {
         return ResponseEntity.ok(ApiResponse.success(
                 courseService.getAll(search, departmentId, semester,
-                        PageRequest.of(page, size, Sort.by(sortBy)))));
+                        com.university.erp.util.Pages.of(page, size, Sort.by(sortBy)))));
     }
 
     @GetMapping("/by-semester/{semester}")
@@ -71,9 +71,8 @@ public class CourseController {
 
     @GetMapping("/faculty/my")
     @PreAuthorize("hasRole('FACULTY')")
-    public ResponseEntity<ApiResponse<List<CourseResponse>>> getFacultyCourses(
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
+    public ResponseEntity<ApiResponse<List<CourseResponse>>> getFacultyCourses() {
+        Long userId = currentUserService.getCurrentUserId();
         return ResponseEntity.ok(ApiResponse.success(courseService.getCoursesByFacultyUserId(userId)));
     }
 }

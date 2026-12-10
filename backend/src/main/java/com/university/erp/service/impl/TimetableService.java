@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -26,6 +27,7 @@ public class TimetableService {
 
     @Transactional
     public TimetableResponse create(TimetableRequest request) {
+        validateSlot(request, null);
         Course course = courseRepository.findById(request.getCourseId())
                 .orElseThrow(() -> new ResourceNotFoundException("Course", request.getCourseId()));
         Faculty faculty = facultyRepository.findById(request.getFacultyId())
@@ -34,24 +36,53 @@ public class TimetableService {
         Timetable timetable = Timetable.builder()
                 .course(course)
                 .faculty(faculty)
-                .classroom(request.getClassroom())
+                .classroom(blankToNull(request.getClassroom()))
                 .day(request.getDay())
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime())
                 .semester(request.getSemester())
-                .section(request.getSection())
+                .section(blankToNull(request.getSection()))
                 .build();
 
         timetableRepository.save(timetable);
         return toResponse(timetable);
     }
 
+    /** All slots ordered Monday..Saturday, then by start time (there was no list endpoint). */
+    @Transactional(readOnly = true)
+    public List<TimetableResponse> getAll() {
+        return timetableRepository.findAll().stream()
+                .sorted(Comparator.comparing(Timetable::getDay).thenComparing(Timetable::getStartTime))
+                .map(this::toResponse).toList();
+    }
+
+    private void validateSlot(TimetableRequest request, Long excludeId) {
+        if (!request.getEndTime().isAfter(request.getStartTime())) {
+            throw new IllegalArgumentException("End time must be after start time");
+        }
+        long clashes = timetableRepository.countFacultyOverlaps(request.getFacultyId(), request.getDay(),
+                request.getStartTime(), request.getEndTime(), excludeId);
+        if (clashes > 0) {
+            throw new IllegalArgumentException("This faculty member already has a class that overlaps "
+                    + request.getDay() + " " + request.getStartTime() + "-" + request.getEndTime());
+        }
+        if (request.getClassroom() != null && !request.getClassroom().isBlank()) {
+            long roomClashes = timetableRepository.countClassroomOverlaps(request.getClassroom().trim(),
+                    request.getDay(), request.getStartTime(), request.getEndTime(), excludeId);
+            if (roomClashes > 0) {
+                throw new IllegalArgumentException("Classroom " + request.getClassroom().trim()
+                        + " is already booked at an overlapping time on " + request.getDay());
+            }
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<TimetableResponse> getByFaculty(Long facultyUserId) {
         Faculty faculty = facultyRepository.findByUserId(facultyUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Faculty not found"));
-        return timetableRepository.findByFacultyId(faculty.getId())
-                .stream().map(this::toResponse).toList();
+        return timetableRepository.findByFacultyId(faculty.getId()).stream()
+                .sorted(Comparator.comparing(Timetable::getDay).thenComparing(Timetable::getStartTime))
+                .map(this::toResponse).toList();
     }
 
     @Transactional(readOnly = true)
@@ -85,6 +116,7 @@ public class TimetableService {
     public TimetableResponse update(Long id, TimetableRequest request) {
         Timetable tt = timetableRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Timetable", id));
+        validateSlot(request, id);
         Course course = courseRepository.findById(request.getCourseId())
                 .orElseThrow(() -> new ResourceNotFoundException("Course", request.getCourseId()));
         Faculty faculty = facultyRepository.findById(request.getFacultyId())
@@ -92,12 +124,12 @@ public class TimetableService {
 
         tt.setCourse(course);
         tt.setFaculty(faculty);
-        tt.setClassroom(request.getClassroom());
+        tt.setClassroom(blankToNull(request.getClassroom()));
         tt.setDay(request.getDay());
         tt.setStartTime(request.getStartTime());
         tt.setEndTime(request.getEndTime());
         tt.setSemester(request.getSemester());
-        tt.setSection(request.getSection());
+        tt.setSection(blankToNull(request.getSection()));
         timetableRepository.save(tt);
         return toResponse(tt);
     }
@@ -107,6 +139,10 @@ public class TimetableService {
         if (!timetableRepository.existsById(id))
             throw new ResourceNotFoundException("Timetable", id);
         timetableRepository.deleteById(id);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 
     private TimetableResponse toResponse(Timetable t) {

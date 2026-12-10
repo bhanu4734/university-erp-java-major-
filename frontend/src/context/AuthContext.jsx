@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
-import api from '../services/api'
+import api, { clearSession } from '../services/api'
 
 const AuthContext = createContext(null)
 
@@ -11,8 +11,12 @@ export const AuthProvider = ({ children }) => {
     const stored = localStorage.getItem('erp_user')
     const token  = localStorage.getItem('erp_token')
     if (stored && token) {
-      setUser(JSON.parse(stored))
-      api.defaults.headers.common['Authorization'] = `Bearer ${token}`
+      try {
+        setUser(JSON.parse(stored))
+        api.defaults.headers.common['Authorization'] = `Bearer ${token}`
+      } catch {
+        clearSession()
+      }
     }
     setLoading(false)
   }, [])
@@ -29,11 +33,17 @@ export const AuthProvider = ({ children }) => {
   }, [])
 
   const logout = useCallback(() => {
-    localStorage.removeItem('erp_token')
-    localStorage.removeItem('erp_refresh_token')
-    localStorage.removeItem('erp_user')
-    delete api.defaults.headers.common['Authorization']
+    clearSession()
     setUser(null)
+  }, [])
+
+  // Keep the cached profile in sync after the user edits it
+  const updateUser = useCallback((changes) => {
+    setUser((prev) => {
+      const next = { ...prev, ...changes }
+      localStorage.setItem('erp_user', JSON.stringify(next))
+      return next
+    })
   }, [])
 
   const isAdmin   = user?.role === 'ADMIN'
@@ -41,12 +51,13 @@ export const AuthProvider = ({ children }) => {
   const isStudent = user?.role === 'STUDENT'
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, isAdmin, isFaculty, isStudent }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, updateUser, isAdmin, isFaculty, isStudent }}>
       {children}
     </AuthContext.Provider>
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const ctx = useContext(AuthContext)
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider')

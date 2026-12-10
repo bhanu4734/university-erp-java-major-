@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, TablePagination, TableSortLabel, TextField, InputAdornment,
-  Paper, Typography, Skeleton, IconButton, Tooltip } from '@mui/material'
-import { Search, Download } from 'lucide-react'
+  Paper, Typography, Skeleton } from '@mui/material'
+import { Search } from 'lucide-react'
 
 export default function DataTable({
   columns, rows, loading = false, total = 0,
@@ -12,11 +12,15 @@ export default function DataTable({
   actions, emptyMessage = 'No records found',
 }) {
   const [searchVal, setSearchVal] = useState('')
+  const timer = useRef(null)
 
+  // Debounced: wait for the user to stop typing instead of firing a request per keystroke
   const handleSearch = (v) => {
     setSearchVal(v)
-    onSearch?.(v)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => onSearch?.(v.trim()), 350)
   }
+  useEffect(() => () => clearTimeout(timer.current), [])
 
   return (
     <Paper sx={{ borderRadius: '20px', overflow: 'hidden', border: '1px solid #F1F5F9',

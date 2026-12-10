@@ -4,7 +4,7 @@ import com.university.erp.dto.request.TimetableRequest;
 import com.university.erp.dto.response.ApiResponse;
 import com.university.erp.dto.response.TimetableResponse;
 import com.university.erp.entity.enums.Day;
-import com.university.erp.security.jwt.JwtService;
+import com.university.erp.security.CurrentUserService;
 import com.university.erp.service.impl.TimetableService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -22,7 +22,7 @@ import java.util.List;
 public class TimetableController {
 
     private final TimetableService timetableService;
-    private final JwtService jwtService;
+    private final CurrentUserService currentUserService;
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -30,19 +30,23 @@ public class TimetableController {
         return ResponseEntity.ok(ApiResponse.success(timetableService.create(request), "Timetable created"));
     }
 
+    @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY', 'STUDENT')")
+    public ResponseEntity<ApiResponse<List<TimetableResponse>>> getAll() {
+        return ResponseEntity.ok(ApiResponse.success(timetableService.getAll()));
+    }
+
     @GetMapping("/faculty/my")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
-    public ResponseEntity<ApiResponse<List<TimetableResponse>>> getMyTimetable(
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
+    @PreAuthorize("hasRole('FACULTY')")
+    public ResponseEntity<ApiResponse<List<TimetableResponse>>> getMyTimetable() {
+        Long userId = currentUserService.getCurrentUserId();
         return ResponseEntity.ok(ApiResponse.success(timetableService.getByFaculty(userId)));
     }
 
     @GetMapping("/faculty/my/today")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACULTY')")
-    public ResponseEntity<ApiResponse<List<TimetableResponse>>> getMyTodayClasses(
-            @RequestHeader("Authorization") String token) {
-        Long userId = jwtService.extractUserId(token.substring(7));
+    @PreAuthorize("hasRole('FACULTY')")
+    public ResponseEntity<ApiResponse<List<TimetableResponse>>> getMyTodayClasses() {
+        Long userId = currentUserService.getCurrentUserId();
         java.time.DayOfWeek dow = java.time.LocalDate.now().getDayOfWeek();
         if (dow == java.time.DayOfWeek.SUNDAY) {
             return ResponseEntity.ok(ApiResponse.success(List.of()));

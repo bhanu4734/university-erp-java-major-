@@ -20,17 +20,28 @@ public interface FeeRepository extends JpaRepository<Fee, Long> {
 
     List<Fee> findByStudentIdAndSemester(Long studentId, Integer semester);
 
-    @Query("SELECT SUM(f.amount) FROM Fee f WHERE f.paymentStatus = 'PAID'")
+    // Count partial payments too (previously only fully PAID records were summed).
+    @Query("SELECT SUM(COALESCE(f.paidAmount, 0)) FROM Fee f WHERE f.paymentStatus IN " +
+           "(com.university.erp.entity.enums.PaymentStatus.PAID, com.university.erp.entity.enums.PaymentStatus.PARTIAL)")
     Double getTotalCollected();
 
-    @Query("SELECT SUM(f.amount) FROM Fee f WHERE f.paymentStatus = 'PENDING' OR f.paymentStatus = 'OVERDUE'")
+    @Query("SELECT SUM(f.amount - COALESCE(f.paidAmount, 0)) FROM Fee f WHERE f.paymentStatus IN " +
+           "(com.university.erp.entity.enums.PaymentStatus.PENDING, com.university.erp.entity.enums.PaymentStatus.OVERDUE, " +
+           "com.university.erp.entity.enums.PaymentStatus.PARTIAL)")
     Double getTotalPending();
 
-    @Query("SELECT COUNT(f) FROM Fee f WHERE f.student.id = :studentId AND f.paymentStatus = 'PENDING'")
+    @Query("SELECT COUNT(f) FROM Fee f WHERE f.student.id = :studentId AND " +
+           "f.paymentStatus = com.university.erp.entity.enums.PaymentStatus.PENDING")
     long countPendingByStudent(@Param("studentId") Long studentId);
 
-    @Query("SELECT f FROM Fee f WHERE f.dueDate < CURRENT_DATE AND f.paymentStatus = 'PENDING'")
+    @Query("SELECT f FROM Fee f WHERE f.dueDate < CURRENT_DATE AND " +
+           "f.paymentStatus = com.university.erp.entity.enums.PaymentStatus.PENDING")
     List<Fee> findOverdueFees();
+
+    @Query("SELECT f.paymentDate, COALESCE(f.paidAmount, 0) FROM Fee f WHERE f.paymentDate >= :from AND " +
+           "f.paymentStatus IN (com.university.erp.entity.enums.PaymentStatus.PAID, " +
+           "com.university.erp.entity.enums.PaymentStatus.PARTIAL)")
+    List<Object[]> findPaymentsSince(@Param("from") java.time.LocalDate from);
 
     @Query("SELECT MONTH(f.paymentDate), SUM(f.amount) FROM Fee f WHERE f.paymentStatus = 'PAID' " +
            "AND YEAR(f.paymentDate) = :year GROUP BY MONTH(f.paymentDate)")

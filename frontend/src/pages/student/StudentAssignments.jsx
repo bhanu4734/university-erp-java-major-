@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Box, Card, Typography, Chip, CircularProgress, Grid, Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField } from '@mui/material'
-import { Clock, CheckCircle, AlertCircle, FileText } from 'lucide-react'
+import { Clock, CheckCircle } from 'lucide-react'
 import PageHeader from '../../components/common/PageHeader'
-import { assignmentsAPI, studentCoursesAPI, submissionsAPI } from '../../services/api'
-import { useAuth } from '../../context/AuthContext'
+import { assignmentsAPI, submissionsAPI } from '../../services/api'
+import { errorMessage, formatDate, isPastDate, todayLocal, toLocalDateString } from '../../utils/helpers'
 import toast from 'react-hot-toast'
 
 export default function StudentAssignments() {
-  const { user } = useAuth()
   const [assignments, setAssignments] = useState([])
   const [submissions, setSubmissions] = useState({})
   const [loading, setLoading]         = useState(true)
@@ -16,34 +15,25 @@ export default function StudentAssignments() {
   const [submissionFileName, setSubmissionFileName] = useState('')
   const [submitting, setSubmitting]   = useState(false)
 
+  // Assignments of the student's registered courses (the old code called an admin-only endpoint and got nothing)
   const loadAssignments = () => {
-    if (!user?.userId) return
     setLoading(true)
-    Promise.all([
-      studentCoursesAPI.getMy().catch(() => ({ data: { data: [] } })),
-      assignmentsAPI.getAll({ size: 100 }).catch(() => ({ data: { data: { content: [] } } })),
-      submissionsAPI.getMy().catch(() => ({ data: { data: [] } }))
-    ]).then(([coursesRes, assignmentsRes, subsRes]) => {
-      const regCourseIds = (coursesRes.data?.data || []).map(rc => rc.courseId)
-      const allAsgns = assignmentsRes.data?.data?.content || []
-      const filtered = allAsgns.filter(a => regCourseIds.includes(a.courseId))
-      setAssignments(filtered)
-
-      const subsMap = {}
-      ;(subsRes.data?.data || []).forEach(s => {
-        subsMap[s.assignmentId] = s
+    Promise.all([assignmentsAPI.getStudentMy(), submissionsAPI.getMy()])
+      .then(([assignmentsRes, subsRes]) => {
+        setAssignments(assignmentsRes.data?.data || [])
+        const subsMap = {}
+        ;(subsRes.data?.data || []).forEach(s => { subsMap[s.assignmentId] = s })
+        setSubmissions(subsMap)
       })
-      setSubmissions(subsMap)
-    }).finally(() => setLoading(false))
+      .catch(e => toast.error(errorMessage(e, 'Could not load assignments')))
+      .finally(() => setLoading(false))
   }
 
-  useEffect(() => {
-    loadAssignments()
-  }, [user])
+  useEffect(() => { loadAssignments() }, [])
 
   const openSubmitDialog = (asgn) => {
     setSelectedAssignment(asgn)
-    setSubmissionFileName('')
+    setSubmissionFileName(submissions[asgn.id]?.fileName || '')
     setSubmitOpen(true)
   }
 
@@ -56,24 +46,24 @@ export default function StudentAssignments() {
     try {
       await submissionsAPI.submit({
         assignmentId: selectedAssignment.id,
-        fileName: submissionFileName,
-        filePath: 'uploads/' + selectedAssignment.id + '_submission.pdf'
+        fileName: submissionFileName.trim(),
       })
-      toast.success('Assignment submitted successfully!')
+      toast.success(submissions[selectedAssignment.id] ? 'Submission updated' : 'Assignment submitted')
       setSubmitOpen(false)
       loadAssignments()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Submission failed')
+      toast.error(errorMessage(err, 'Submission failed'))
     } finally {
       setSubmitting(false)
     }
   }
 
-  const isPast    = (d) => d && new Date(d) < new Date()
+  // Compare local YYYY-MM-DD strings; a task due today is not overdue
+  const isPast    = isPastDate
   const isDueSoon = (d) => {
-    if (!d) return false
-    const diff = new Date(d) - new Date()
-    return diff > 0 && diff < 3 * 24 * 60 * 60 * 1000
+    if (!d || isPast(d)) return false
+    const in3 = new Date(); in3.setDate(in3.getDate() + 3)
+    return d >= todayLocal() && d <= toLocalDateString(in3)
   }
 
   return (
@@ -114,7 +104,7 @@ export default function StudentAssignments() {
                         <Clock size={12} color={isPast(a.dueDate) && !sub ? '#EF4444' : '#9CA3AF'} />
                         <Typography sx={{ fontSize: '0.78rem', fontWeight: 500,
                           color: isPast(a.dueDate) && !sub ? '#EF4444' : '#6B7280' }}>
-                          {a.dueDate}
+                          {formatDate(a.dueDate)}
                         </Typography>
                       </Box>
                       <Typography sx={{ fontSize: '0.78rem', color: '#9CA3AF' }}>Max: {a.maxMarks ?? '—'} marks</Typography>
@@ -132,14 +122,20 @@ export default function StudentAssignments() {
                             </Typography>
                             {sub.feedback && (
                               <Typography sx={{ fontSize: '0.72rem', color: '#6B7280', mt: 0.5, fontStyle: 'italic' }}>
-                                Feedback: "{sub.feedback}"
+                                Feedback: &ldquo;{sub.feedback}&rdquo;
                               </Typography>
                             )}
                           </Box>
                         ) : (
-                          <Typography sx={{ fontSize: '0.72rem', color: '#F59E0B', fontWeight: 600, mt: 0.5 }}>
-                            Pending Grading
-                          </Typography>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 0.5 }}>
+                            <Typography sx={{ fontSize: '0.72rem', color: '#F59E0B', fontWeight: 600 }}>
+                              Awaiting grading
+                            </Typography>
+                            {!isPast(a.dueDate) && (
+                              <Button size="small" onClick={() => openSubmitDialog(a)}
+                                sx={{ textTransform: 'none', fontSize: '0.72rem', py: 0 }}>Resubmit</Button>
+                            )}
+                          </Box>
                         )}
                       </Box>
                     ) : (
@@ -174,6 +170,7 @@ export default function StudentAssignments() {
             placeholder="e.g. assignment1_revised.pdf or Solution details..."
             value={submissionFileName}
             onChange={(e) => setSubmissionFileName(e.target.value)}
+            inputProps={{ maxLength: 255 }}
             sx={{ mt: 1 }}
           />
         </DialogContent>

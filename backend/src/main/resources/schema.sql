@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS faculty (
 );
 
 CREATE TABLE IF NOT EXISTS courses (
-    id BIGSERIAL PRIMARY KEY,5
+    id BIGSERIAL PRIMARY KEY,
     course_code VARCHAR(20) NOT NULL UNIQUE,
     course_name VARCHAR(200) NOT NULL,
     credits INTEGER,

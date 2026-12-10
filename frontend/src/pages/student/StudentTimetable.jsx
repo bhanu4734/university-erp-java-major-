@@ -3,7 +3,8 @@ import { Box, Card, Typography, Grid, Chip, CircularProgress } from '@mui/materi
 import { Clock, MapPin } from 'lucide-react'
 import PageHeader from '../../components/common/PageHeader'
 import { timetableAPI, studentsAPI, studentCoursesAPI } from '../../services/api'
-import { useAuth } from '../../context/AuthContext'
+import { errorMessage } from '../../utils/helpers'
+import toast from 'react-hot-toast'
 
 const DAYS = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY']
 const DAY_COLORS = { MONDAY:'#EEF2FF',TUESDAY:'#DBEAFE',WEDNESDAY:'#CCFBF1',
@@ -12,29 +13,30 @@ const DAY_TEXT = { MONDAY:'#4F46E5',TUESDAY:'#2563EB',WEDNESDAY:'#0D9488',
   THURSDAY:'#059669',FRIDAY:'#D97706',SATURDAY:'#DC2626' }
 
 export default function StudentTimetable() {
-  const { user } = useAuth()
   const [schedule, setSchedule] = useState({})
+  const [hasCourses, setHasCourses] = useState(true)
   const [loading, setLoading]   = useState(true)
 
   useEffect(() => {
-    if (!user?.userId) return
-    let registeredIds = []
-    studentsAPI.getByUser(user.userId).then(r => {
-      const s = r.data?.data
-      if (!s) return { data: { data: [] } }
-      return studentCoursesAPI.getMy().then(regRes => {
-        registeredIds = (regRes.data?.data || []).map(rc => rc.courseId)
-        return timetableAPI.getBySemSection(s.semester, s.section || 'A')
+    Promise.all([studentsAPI.getMe(), studentCoursesAPI.getMy(), timetableAPI.getAll()])
+      .then(([sRes, regRes, ttRes]) => {
+        const s = sRes.data.data
+        const regs = regRes.data?.data || []
+        setHasCourses(regs.length > 0)
+        // Only the classes of the instructor the student registered with, for their section
+        const data = (ttRes.data?.data || []).filter(t =>
+          regs.some(r => r.courseId === t.courseId && r.facultyId === t.facultyId)
+          && t.semester === s.semester
+          && (!s.section || !t.section || t.section === s.section))
+        const grouped = {}
+        DAYS.forEach(d => { grouped[d] = [] })
+        data.forEach(item => { if (grouped[item.day]) grouped[item.day].push(item) })
+        Object.keys(grouped).forEach(d => grouped[d].sort((a, b) => String(a.startTime).localeCompare(String(b.startTime))))
+        setSchedule(grouped)
       })
-    }).then(r => {
-      const data = (r.data?.data || []).filter(item => registeredIds.includes(item.courseId))
-      const grouped = {}
-      DAYS.forEach(d => { grouped[d] = [] })
-      data.forEach(item => { if (grouped[item.day]) grouped[item.day].push(item) })
-      Object.keys(grouped).forEach(d => grouped[d].sort((a, b) => a.startTime?.localeCompare(b.startTime)))
-      setSchedule(grouped)
-    }).catch(() => {}).finally(() => setLoading(false))
-  }, [user])
+      .catch(e => toast.error(errorMessage(e, 'Could not load your timetable')))
+      .finally(() => setLoading(false))
+  }, [])
 
   const JS_DAY_MAP = ['', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
   const TODAY = JS_DAY_MAP[new Date().getDay()] || null
@@ -44,6 +46,11 @@ export default function StudentTimetable() {
   return (
     <Box className="page-fade-in">
       <PageHeader title="Timetable" subtitle="Your weekly class schedule" />
+      {!hasCourses && (
+        <Typography sx={{ color: '#6B7280', mb: 2 }}>
+          You have not registered for any courses yet. Register under Course Registration to see your timetable.
+        </Typography>
+      )}
       <Grid container spacing={2.5}>
         {DAYS.map(day => {
           const classes = schedule[day] || []

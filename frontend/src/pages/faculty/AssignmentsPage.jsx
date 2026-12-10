@@ -1,13 +1,13 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
-  Chip, IconButton, Tooltip, Typography, CircularProgress, Divider, Card } from '@mui/material'
-import { Plus, Pencil, Trash2, Clock, CheckCircle, FileText, Check } from 'lucide-react'
+  Chip, IconButton, Tooltip, Typography, CircularProgress, Card } from '@mui/material'
+import { Plus, Pencil, Trash2, Clock, FileText, Check } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
 import { assignmentsAPI, coursesAPI, submissionsAPI } from '../../services/api'
-import { useAuth } from '../../context/AuthContext'
+import { errorMessage, formatDate, isPastDate, todayLocal } from '../../utils/helpers'
 
 const EMPTY = { title:'', description:'', dueDate:'', courseId:'', maxMarks:100 }
 
@@ -38,12 +38,16 @@ export default function AssignmentsPage() {
       const { data } = await assignmentsAPI.getMy({ page, size })
       setRows(data.data.content || [])
       setTotal(data.data.totalElements || 0)
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not load assignments'))
     } finally { setLoading(false) }
   }, [page, size])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
-    coursesAPI.getMy().then(r => setCourses(r.data.data || []))
+    coursesAPI.getMy()
+      .then(r => setCourses(r.data.data || []))
+      .catch(e => toast.error(errorMessage(e, 'Could not load your courses')))
   }, [])
 
   const openCreate = () => { setEditing(null); setForm(EMPTY); setOpen(true) }
@@ -55,20 +59,27 @@ export default function AssignmentsPage() {
   }
 
   const handleSave = async () => {
+    if (!form.title.trim() || !form.courseId || !form.dueDate) {
+      toast.error('Title, course and due date are required'); return
+    }
+    if (!editing && isPastDate(form.dueDate)) { toast.error('Due date cannot be in the past'); return }
+    const maxMarks = Number(form.maxMarks)
+    if (!maxMarks || maxMarks <= 0) { toast.error('Max marks must be greater than 0'); return }
+    const payload = { ...form, title: form.title.trim(), description: form.description.trim() || null, maxMarks }
     setSaving(true)
     try {
-      if (editing) await assignmentsAPI.update(editing.id, form)
-      else          await assignmentsAPI.create(form)
-      toast.success(editing ? 'Updated' : 'Assignment created')
+      if (editing) await assignmentsAPI.update(editing.id, payload)
+      else          await assignmentsAPI.create(payload)
+      toast.success(editing ? 'Assignment updated' : 'Assignment created')
       setOpen(false); load()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    } catch (e) { toast.error(errorMessage(e, 'Could not save the assignment')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete assignment?')) return
-    try { await assignmentsAPI.delete(id); toast.success('Deleted'); load() }
-    catch { toast.error('Failed') }
+    if (!window.confirm('Delete this assignment?')) return
+    try { await assignmentsAPI.delete(id); toast.success('Assignment deleted'); load() }
+    catch (e) { toast.error(errorMessage(e, 'Could not delete the assignment')) }
   }
 
   const openSubmissions = async (row) => {
@@ -79,8 +90,8 @@ export default function AssignmentsPage() {
     try {
       const { data } = await submissionsAPI.getByAssignment(row.id)
       setSubs(data.data || [])
-    } catch {
-      toast.error('Failed to load submissions')
+    } catch (e) {
+      toast.error(errorMessage(e, 'Failed to load submissions'))
     } finally {
       setLoadingSubs(false)
     }
@@ -96,17 +107,22 @@ export default function AssignmentsPage() {
       toast.error('Please enter marks')
       return
     }
+    const marks = Number(gradeForm.marks)
+    if (marks < 0 || (selectedAsg?.maxMarks && marks > selectedAsg.maxMarks)) {
+      toast.error(`Marks must be between 0 and ${selectedAsg?.maxMarks}`)
+      return
+    }
     setGrading(true)
     try {
-      await submissionsAPI.grade(gradingSub.id, Number(gradeForm.marks), gradeForm.feedback)
+      await submissionsAPI.grade(gradingSub.id, marks, gradeForm.feedback.trim() || undefined)
       toast.success('Submission graded and reviewed')
       setGradingSub(null)
       // refresh submissions
       const { data } = await submissionsAPI.getByAssignment(selectedAsg.id)
       setSubs(data.data || [])
       load()
-    } catch {
-      toast.error('Failed to save grade')
+    } catch (e) {
+      toast.error(errorMessage(e, 'Failed to save grade'))
     } finally {
       setGrading(false)
     }
@@ -114,7 +130,8 @@ export default function AssignmentsPage() {
 
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
 
-  const isPast = (d) => d && new Date(d) < new Date()
+  // Due today is not overdue (new Date('YYYY-MM-DD') is midnight UTC, which made it look past)
+  const isPast = isPastDate
 
   const columns = [
     { id: 'title', label: 'Assignment', minWidth: 220,
@@ -133,7 +150,7 @@ export default function AssignmentsPage() {
           <Clock size={12} color={isPast(r.dueDate) ? '#EF4444' : '#9CA3AF'} />
           <Typography sx={{ fontSize: '0.85rem', color: isPast(r.dueDate) ? '#EF4444' : '#374151',
             fontWeight: isPast(r.dueDate) ? 600 : 400 }}>
-            {r.dueDate}
+            {formatDate(r.dueDate)}
           </Typography>
         </Box>
       )},
@@ -186,10 +203,12 @@ export default function AssignmentsPage() {
             </Grid>
             <Grid item xs={6}>
               <TextField fullWidth label="Due Date" type="date" value={form.dueDate}
-                onChange={set('dueDate')} InputLabelProps={{ shrink: true }} required />
+                onChange={set('dueDate')} InputLabelProps={{ shrink: true }} required
+                inputProps={{ min: editing ? undefined : todayLocal() }} />
             </Grid>
             <Grid item xs={6}>
-              <TextField fullWidth label="Max Marks" type="number" value={form.maxMarks} onChange={set('maxMarks')} />
+              <TextField fullWidth label="Max Marks" type="number" value={form.maxMarks} onChange={set('maxMarks')}
+                required inputProps={{ min: 1, max: 1000 }} />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="Description" value={form.description}
@@ -237,16 +256,20 @@ export default function AssignmentsPage() {
                     </Typography>
                   </Box>
 
-                  {sub.graded ? (
-                    <Box sx={{ p: 1.5, borderRadius: '10px', bgcolor: '#ECFDF5', border: '1px solid #D1FAE5' }}>
+                  {sub.graded && gradingSub?.id !== sub.id ? (
+                    <Box sx={{ p: 1.5, borderRadius: '10px', bgcolor: '#ECFDF5', border: '1px solid #D1FAE5',
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+                      <Box>
                       <Typography sx={{ fontSize: '0.8rem', color: '#065F46', fontWeight: 700 }}>
                         Marks: {sub.marks} / {selectedAsg?.maxMarks}
                       </Typography>
                       {sub.feedback && (
                         <Typography sx={{ fontSize: '0.75rem', color: '#047857', mt: 0.5 }}>
-                          Feedback: "{sub.feedback}"
+                          Feedback: &ldquo;{sub.feedback}&rdquo;
                         </Typography>
                       )}
+                      </Box>
+                      <Button size="small" onClick={() => startGrading(sub)} sx={{ textTransform: 'none' }}>Edit grade</Button>
                     </Box>
                   ) : (
                     <Box>
@@ -254,7 +277,8 @@ export default function AssignmentsPage() {
                         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.5, p: 2, border: '1px solid #E5E7EB', borderRadius: '12px' }}>
                           <Box sx={{ display: 'flex', gap: 2 }}>
                             <TextField size="small" label="Marks" type="number" value={gradeForm.marks}
-                              onChange={e => setGradeForm(prev => ({ ...prev, marks: e.target.value }))} required sx={{ width: 120 }} />
+                              onChange={e => setGradeForm(prev => ({ ...prev, marks: e.target.value }))} required sx={{ width: 140 }}
+                              inputProps={{ min: 0, max: selectedAsg?.maxMarks }} helperText={`out of ${selectedAsg?.maxMarks ?? '—'}`} />
                             <TextField size="small" label="Feedback" value={gradeForm.feedback}
                               onChange={e => setGradeForm(prev => ({ ...prev, feedback: e.target.value }))} fullWidth />
                           </Box>

@@ -20,6 +20,13 @@ public interface AssignmentRepository extends JpaRepository<Assignment, Long> {
 
     List<Assignment> findByCourseIdAndActive(Long courseId, boolean active);
 
+    @Query("SELECT a FROM Assignment a WHERE a.course.id IN :courseIds AND a.active = true ORDER BY a.dueDate ASC")
+    List<Assignment> findActiveByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
+    @Query("SELECT a FROM Assignment a WHERE a.course.id IN :courseIds AND a.dueDate >= :today AND a.active = true ORDER BY a.dueDate ASC")
+    List<Assignment> findUpcomingByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds,
+                                             @Param("today") LocalDate today);
+
     @Query("SELECT a FROM Assignment a WHERE a.dueDate >= :today AND a.active = true ORDER BY a.dueDate ASC")
     List<Assignment> findUpcomingAssignments(@Param("today") LocalDate today);
 

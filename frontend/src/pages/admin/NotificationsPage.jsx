@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
-  Chip, IconButton, Tooltip, Typography, Tabs, Tab, Card, FormControlLabel, Switch } from '@mui/material'
+  Chip, IconButton, Tooltip, Typography, Tabs, Tab, Card, FormControlLabel, Switch, CircularProgress } from '@mui/material'
 import { Plus, Pencil, Trash2, Bell, AlertCircle, Check } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
@@ -95,7 +95,9 @@ export default function NotificationsPage() {
     try {
       await notificationsAPI.markRead(id)
       setReadIds(prev => [...prev, id])
-    } catch {}
+    } catch {
+      // Not critical: the notice simply stays unread and can be retried
+    }
   }
 
   const isRead = (id) => readIds.includes(id)

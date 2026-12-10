@@ -18,14 +18,16 @@ public class RegisterRequest {
 
     @NotBlank(message = "Email is required")
     @Email(message = "Invalid email format")
+    @Size(max = 255, message = "Email is too long")
     private String email;
 
     @NotBlank(message = "Password is required")
-    @Size(min = 8, message = "Password must be at least 8 characters")
+    @Size(min = 8, max = 100, message = "Password must be 8 to 100 characters")
     private String password;
 
+    @Size(max = 20, message = "Phone number is too long")
     private String phone;
 
-    @NotNull(message = "Role is required")
+    /** Optional: public registration always creates a STUDENT account. */
     private Role role;
 }

@@ -2,48 +2,38 @@ import { useEffect, useState } from 'react'
 import { Box, Card, Typography, Grid, CircularProgress, LinearProgress, Chip, Select, MenuItem, FormControl, InputLabel } from '@mui/material'
 import { CheckCircle, XCircle, Clock } from 'lucide-react'
 import PageHeader from '../../components/common/PageHeader'
-import { attendanceAPI, coursesAPI, studentsAPI } from '../../services/api'
-import { useAuth } from '../../context/AuthContext'
+import { attendanceAPI, studentsAPI } from '../../services/api'
+import { errorMessage } from '../../utils/helpers'
+import toast from 'react-hot-toast'
 
 export default function StudentAttendance() {
-  const { user } = useAuth()
-  const [studentId, setStudentId] = useState(null)
   const [attendance, setAttendance] = useState([])
   const [courses, setCourses]       = useState([])
   const [selectedCourse, setSelectedCourse] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!user?.userId) return
-    studentsAPI.getByUser(user.userId).then(r => {
-      const s = r.data?.data
-      if (!s || !s.id) {
-        setLoading(false)
-        return
-      }
-      setStudentId(s.id)
-      attendanceAPI.getByStudent(s.id)
-        .then(ar => {
-          const data = ar.data.data || []
-          setAttendance(data)
-          // Build unique course list
-          const courseMap = {}
-          data.forEach(a => { courseMap[a.courseId] = a.courseName })
-          setCourses(Object.entries(courseMap).map(([id, name]) => ({ id, name })))
-        })
-        .finally(() => setLoading(false))
-    }).catch(() => setLoading(false))
-  }, [user])
+    studentsAPI.getMe()
+      .then(r => attendanceAPI.getByStudent(r.data.data.id))
+      .then(ar => {
+        const data = ar.data.data || []
+        setAttendance(data)
+        const courseMap = {}
+        data.forEach(a => { courseMap[a.courseId] = a.courseName })
+        setCourses(Object.entries(courseMap).map(([id, name]) => ({ id: Number(id), name })))
+      })
+      .catch(e => toast.error(errorMessage(e, 'Could not load your attendance')))
+      .finally(() => setLoading(false))
+  }, [])
 
-  const filtered = selectedCourse
-    ? attendance.filter(a => a.courseId == selectedCourse)
-    : attendance
+  const filtered = (selectedCourse ? attendance.filter(a => a.courseId === selectedCourse) : attendance)
+    .slice().sort((a, b) => String(b.attendanceDate).localeCompare(String(a.attendanceDate)))
 
-  // Per-course summary
+  // Per-course summary: late counts as attended, excused classes are left out (same rule as the server)
   const courseSummary = courses.map(c => {
-    const ca = attendance.filter(a => a.courseId == c.id)
-    const present = ca.filter(a => a.status === 'PRESENT').length
-    const pct = ca.length ? Math.round((present / ca.length) * 100) : 0
+    const ca = attendance.filter(a => a.courseId === c.id && a.status !== 'EXCUSED')
+    const present = ca.filter(a => a.status === 'PRESENT' || a.status === 'LATE').length
+    const pct = ca.length ? Math.round((present / ca.length) * 1000) / 10 : 0
     return { ...c, total: ca.length, present, pct }
   })
 

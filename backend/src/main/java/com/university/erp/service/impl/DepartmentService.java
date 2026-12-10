@@ -26,12 +26,13 @@ public class DepartmentService {
 
     @Transactional
     public DepartmentResponse create(DepartmentRequest request) {
-        if (departmentRepository.existsByDepartmentName(request.getDepartmentName())) {
-            throw new DuplicateResourceException("Department already exists: " + request.getDepartmentName());
+        String name = request.getDepartmentName().trim();
+        if (departmentRepository.existsByDepartmentName(name)) {
+            throw new DuplicateResourceException("Department already exists: " + name);
         }
 
         Department department = Department.builder()
-                .departmentName(request.getDepartmentName())
+                .departmentName(name)
                 .description(request.getDescription())
                 .active(true)
                 .build();
@@ -42,16 +43,15 @@ public class DepartmentService {
 
     @Transactional(readOnly = true)
     public Page<DepartmentResponse> getAll(String search, Pageable pageable) {
-        if (search != null && !search.isEmpty()) {
-            return departmentRepository.findBySearch(search, pageable).map(this::toResponse);
+        if (search != null && !search.isBlank()) {
+            return departmentRepository.findBySearch(search.trim(), pageable).map(this::toResponse);
         }
         return departmentRepository.findAll(pageable).map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
     public List<DepartmentResponse> getAllActive() {
-        return departmentRepository.findAll().stream()
-                .filter(Department::isActive)
+        return departmentRepository.findByActiveTrueOrderByDepartmentNameAsc().stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -68,8 +68,14 @@ public class DepartmentService {
         Department department = departmentRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Department", id));
 
-        department.setDepartmentName(request.getDepartmentName());
+        // Renaming to an existing name used to hit the unique constraint -> HTTP 500
+        String name = request.getDepartmentName().trim();
+        if (!name.equals(department.getDepartmentName()) && departmentRepository.existsByDepartmentName(name)) {
+            throw new DuplicateResourceException("Department already exists: " + name);
+        }
+        department.setDepartmentName(name);
         department.setDescription(request.getDescription());
+        if (request.getActive() != null) department.setActive(request.getActive());
         departmentRepository.save(department);
 
         return toResponse(department);
