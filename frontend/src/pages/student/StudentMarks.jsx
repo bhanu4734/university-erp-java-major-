@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Box, Card, Typography, Chip, CircularProgress, Grid, Select, MenuItem, FormControl, InputLabel } from '@mui/material'
+import { Box, Card, Typography, Chip, CircularProgress, Grid, Select, MenuItem, FormControl, InputLabel, Button } from '@mui/material'
+import { Bar } from 'react-chartjs-2'
+import { Chart, CategoryScale, LinearScale, BarElement, Tooltip as ChartTooltip } from 'chart.js'
+import { gpaSummary, cgpaToPercent, classification } from '../../utils/grades'
 import PageHeader from '../../components/common/PageHeader'
 import StatCard from '../../components/common/StatCard'
 import { marksAPI, studentsAPI } from '../../services/api'
 import { errorMessage } from '../../utils/helpers'
-import { BarChart3, Award, TrendingUp } from 'lucide-react'
+import { BarChart3, Award, TrendingUp, GraduationCap, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
+
+Chart.register(CategoryScale, LinearScale, BarElement, ChartTooltip)
 
 const TOTAL_MAX = 150
 
@@ -27,21 +32,54 @@ export default function StudentMarks() {
       .finally(() => setLoading(false))
   }, [])
 
-  const filtered = semester ? marks.filter(m => m.semester === semester) : marks
+  const filtered = (semester ? marks.filter(m => m.semester === semester) : marks).slice()
+    .sort((a, b) => (a.semester - b.semester) || String(a.courseCode).localeCompare(String(b.courseCode)))
   const avg = filtered.length
     ? `${(filtered.reduce((s, m) => s + (m.totalMarks || 0), 0) / filtered.length / TOTAL_MAX * 100).toFixed(1)}%` : '—'
   const highest = filtered.length ? `${Math.max(...filtered.map(m => m.totalMarks || 0))} / ${TOTAL_MAX}` : '—'
   const passed  = filtered.filter(m => m.grade !== 'F').length
+  const gpa = gpaSummary(marks)
+  const semGpa = semester ? gpa.bySemester.find(x => x.semester === semester) : null
 
   return (
     <Box className="page-fade-in">
-      <PageHeader title="My Marks" subtitle="Examination results and grades" />
+      <PageHeader title="My Marks" subtitle="Examination results, SGPA and CGPA"
+        actions={marks.length > 0 && <Button variant="outlined" startIcon={<Printer size={16} />} onClick={() => window.print()}>Print grade card</Button>} />
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
-        <Grid item xs={12} sm={4}><StatCard title="Average Score" value={avg} icon={BarChart3} color="#2563EB" bgColor="#DBEAFE" loading={loading} /></Grid>
-        <Grid item xs={12} sm={4}><StatCard title="Highest Score"  value={highest} icon={TrendingUp} color="#10B981" bgColor="#D1FAE5" loading={loading} /></Grid>
-        <Grid item xs={12} sm={4}><StatCard title="Courses Passed" value={`${passed}/${filtered.length}`} icon={Award} color="#4F46E5" bgColor="#EDE9FE" loading={loading} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title={semGpa ? `SGPA · Sem ${semester}` : 'CGPA'}
+          value={semGpa ? semGpa.sgpa.toFixed(2) : gpa.cgpa != null ? gpa.cgpa.toFixed(2) : '—'}
+          subtitle={gpa.cgpa != null ? `${classification(gpa.cgpa)} · ≈${cgpaToPercent(gpa.cgpa)}%` : undefined}
+          icon={GraduationCap} color="#4F46E5" bgColor="#EDE9FE" loading={loading} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Average Score" value={avg} icon={BarChart3} color="#2563EB" bgColor="#DBEAFE" loading={loading} delay={0.05} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Highest Score"  value={highest} icon={TrendingUp} color="#10B981" bgColor="#D1FAE5" loading={loading} delay={0.1} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Courses Passed" value={`${passed}/${filtered.length}`}
+          subtitle={gpa.credits ? `${gpa.credits} credits earned` : undefined} icon={Award} color="#F59E0B" bgColor="#FEF3C7" loading={loading} delay={0.15} /></Grid>
       </Grid>
+
+      {!loading && gpa.bySemester.length > 0 && (
+        <Card sx={{ borderRadius: '20px', border: '1px solid #F1F5F9', p: 3, mb: 3, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 2, flexWrap: 'wrap' }}>
+            <Typography sx={{ fontWeight: 700 }}>Semester-wise SGPA</Typography>
+            <Typography sx={{ fontSize: '0.8rem', color: '#6B7280' }}>10-point scale, weighted by credits</Typography>
+            <Box sx={{ ml: 'auto', display: 'flex', gap: 1 }}>
+              {gpa.bySemester.map(x => (
+                <Chip key={x.semester} size="small" label={`S${x.semester}: ${x.sgpa.toFixed(2)}`}
+                  sx={{ fontWeight: 600, bgcolor: '#F1F5F9' }} />
+              ))}
+            </Box>
+          </Box>
+          <Box sx={{ height: 180 }}>
+            <Bar data={{
+              labels: gpa.bySemester.map(x => `Semester ${x.semester}`),
+              datasets: [{ data: gpa.bySemester.map(x => x.sgpa), borderRadius: 8, maxBarThickness: 56,
+                backgroundColor: gpa.bySemester.map(x => x.sgpa >= 8.5 ? '#10B981' : x.sgpa >= 7 ? '#4F46E5' : x.sgpa >= 6 ? '#F59E0B' : '#EF4444') }],
+            }} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+              scales: { y: { min: 0, max: 10, grid: { color: '#F1F5F9' }, ticks: { color: '#9CA3AF' } },
+                        x: { grid: { display: false }, ticks: { color: '#6B7280' } } } }} />
+          </Box>
+        </Card>
+      )}
 
       <Card sx={{ borderRadius: '20px', border: '1px solid #F1F5F9', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
         <Box sx={{ p: 2.5, borderBottom: '1px solid #F1F5F9', display: 'flex', gap: 2, alignItems: 'center' }}>

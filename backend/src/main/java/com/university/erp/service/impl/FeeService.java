@@ -3,7 +3,9 @@ package com.university.erp.service.impl;
 import com.university.erp.dto.request.FeeRequest;
 import com.university.erp.dto.response.FeeResponse;
 import com.university.erp.entity.Fee;
+import com.university.erp.entity.Payment;
 import com.university.erp.entity.Student;
+import com.university.erp.entity.enums.PaymentMethod;
 import com.university.erp.entity.enums.PaymentStatus;
 import com.university.erp.exception.ResourceNotFoundException;
 import com.university.erp.repository.FeeRepository;
@@ -28,6 +30,8 @@ public class FeeService {
 
     private final FeeRepository feeRepository;
     private final StudentRepository studentRepository;
+    private final PaymentService paymentService;
+    private final com.university.erp.repository.PaymentRepository paymentRepository;
 
     @Transactional
     public FeeResponse create(FeeRequest request) {
@@ -42,14 +46,31 @@ public class FeeService {
     }
 
     @Transactional(readOnly = true)
-    public Page<FeeResponse> getAll(PaymentStatus status, Pageable pageable) {
-        if (status != null) return feeRepository.findByPaymentStatus(status, pageable).map(this::toResponse);
-        return feeRepository.findAll(pageable).map(this::toResponse);
+    public Page<FeeResponse> getAll(PaymentStatus status, String search, Pageable pageable) {
+        String term = search == null || search.isBlank() ? "" : "%" + search.trim().toLowerCase() + "%";
+        return withPaymentInfo(feeRepository.search(status, term, pageable).map(this::toResponse));
+    }
+
+    /** Adds how each fee was last paid (online by the student, or at the office). */
+    private Page<FeeResponse> withPaymentInfo(Page<FeeResponse> page) {
+        var ids = page.getContent().stream().map(FeeResponse::getId).toList();
+        if (ids.isEmpty()) return page;
+        java.util.Map<Long, Payment> latest = new java.util.HashMap<>();
+        paymentRepository.findSuccessfulByFeeIds(ids).forEach(p -> latest.putIfAbsent(p.getFee().getId(), p));
+        page.getContent().forEach(r -> {
+            Payment p = latest.get(r.getId());
+            if (p != null) {
+                r.setLastPaymentChannel(p.getChannel().name());
+                r.setLastPaymentMethod(p.getMethod().name());
+            }
+        });
+        return page;
     }
 
     @Transactional(readOnly = true)
     public List<FeeResponse> getByStudent(Long studentId) {
-        return feeRepository.findByStudentId(studentId).stream().map(this::toResponse).toList();
+        List<FeeResponse> fees = feeRepository.findByStudentId(studentId).stream().map(this::toResponse).toList();
+        return withPaymentInfo(new org.springframework.data.domain.PageImpl<>(fees)).getContent();
     }
 
     @Transactional(readOnly = true)
@@ -81,7 +102,7 @@ public class FeeService {
      * payment has actually been received; students only view their dues and receipts.
      */
     @Transactional
-    public FeeResponse markAsPaid(Long id, String transactionId) {
+    public FeeResponse markAsPaid(Long id, String transactionId, PaymentMethod method) {
         Fee fee = feeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Fee", id));
         if (fee.getPaymentStatus() == PaymentStatus.PAID) {
@@ -90,17 +111,16 @@ public class FeeService {
         if (fee.getPaymentStatus() == PaymentStatus.WAIVED) {
             throw new IllegalArgumentException("This fee has been waived and does not need payment");
         }
+        // The remaining balance goes into the payment ledger as an office payment
+        double balance = PaymentService.balanceOf(fee);
+        Payment payment = paymentService.recordOfficePayment(fee, balance, method, transactionId);
+
         fee.setPaymentStatus(PaymentStatus.PAID);
         fee.setPaidAmount(fee.getAmount());
         fee.setPaymentDate(java.time.LocalDate.now());
-        fee.setTransactionId(transactionId != null && !transactionId.isBlank()
-                ? transactionId.trim() : receiptNumber(fee));
+        fee.setTransactionId(payment.getTransactionRef());
         feeRepository.save(fee);
         return toResponse(fee);
-    }
-
-    private static String receiptNumber(Fee fee) {
-        return "RCPT-" + LocalDate.now().toString().replace("-", "") + "-" + fee.getId();
     }
 
     /** Daily at 00:05, and once at start-up: unpaid fees past their due date become OVERDUE. */
@@ -181,6 +201,9 @@ public class FeeService {
                 .feeType(f.getFeeType())
                 .transactionId(f.getTransactionId())
                 .remarks(f.getRemarks())
+                .balance(PaymentService.balanceOf(f))
+                .department(f.getStudent().getDepartment() != null
+                        ? f.getStudent().getDepartment().getDepartmentName() : null)
                 .createdAt(f.getCreatedAt())
                 .build();
     }

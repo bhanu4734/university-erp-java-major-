@@ -3,11 +3,12 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { Box, Drawer, AppBar, Toolbar, Typography, IconButton,
          List, ListItem, ListItemButton, ListItemIcon, ListItemText,
          Avatar, Menu, MenuItem, Divider, Badge, Tooltip } from '@mui/material'
-import { Menu as MenuIcon, Bell, ChevronRight, LogOut, User } from 'lucide-react'
+import { Menu as MenuIcon, Bell, ChevronRight, LogOut, User, Search } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '../../context/AuthContext'
 import { getNavItems } from './navConfig'
 import { notificationsAPI } from '../../services/api'
+import CommandPalette from './CommandPalette'
 
 const DRAWER_WIDTH = 260
 
@@ -19,6 +20,19 @@ export default function Layout() {
   const [mobileOpen,  setMobileOpen]  = useState(false)
   const [anchorEl,    setAnchorEl]    = useState(null)
   const [unreadCount, setUnreadCount] = useState(0)
+  const [searchOpen,  setSearchOpen]  = useState(false)
+
+  // Ctrl/Cmd + K opens the quick search from anywhere
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen(o => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const navItems = getNavItems(user?.role)
 
@@ -170,6 +184,20 @@ export default function Layout() {
               </Typography>
             </Box>
 
+            <Box component="button" type="button" onClick={() => setSearchOpen(true)}
+              sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 1, px: 1.5, py: 0.8, mr: 0.5,
+                minWidth: 240, border: '1px solid #E2E8F0', borderRadius: '10px', bgcolor: '#F8FAFC', cursor: 'pointer',
+                font: 'inherit', color: '#94A3B8', fontSize: '0.84rem', transition: 'all .15s',
+                '&:hover': { borderColor: '#A5B4FC', bgcolor: '#fff' } }}>
+              <Search size={15} />
+              <span>{user?.role === 'ADMIN' ? 'Search students, faculty…' : 'Search…'}</span>
+              <Box component="span" sx={{ ml: 'auto', fontSize: '0.68rem', border: '1px solid #E2E8F0', borderRadius: '6px',
+                px: 0.75, py: 0.1, bgcolor: '#fff' }}>Ctrl K</Box>
+            </Box>
+            <IconButton onClick={() => setSearchOpen(true)} sx={{ display: { xs: 'inline-flex', sm: 'none' } }}>
+              <Search size={20} />
+            </IconButton>
+
             <Tooltip title="Notifications">
               <IconButton onClick={() => navigate(user?.role === 'ADMIN'
                 ? '/admin/notifications' : user?.role === 'FACULTY'
@@ -211,6 +239,8 @@ export default function Layout() {
             </Menu>
           </Toolbar>
         </AppBar>
+
+        <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} role={user?.role} />
 
         {/* Page content */}
         <Box component="main" sx={{ flex: 1, p: { xs: 2, md: 3 }, overflow: 'auto' }}>

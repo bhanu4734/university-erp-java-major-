@@ -27,5 +27,10 @@ public class FeeResponse {
     private String feeType;
     private String transactionId;
     private String remarks;
+    private Double balance;
+    /** ONLINE or OFFICE for the most recent successful payment, null if nothing paid. */
+    private String lastPaymentChannel;
+    private String lastPaymentMethod;
+    private String department;
     private LocalDateTime createdAt;
 }

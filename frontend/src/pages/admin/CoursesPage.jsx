@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
@@ -16,7 +17,10 @@ export default function CoursesPage() {
   const [total, setTotal]     = useState(0)
   const [page, setPage]       = useState(0)
   const [size, setSize]       = useState(10)
-  const [search, setSearch]   = useState('')
+  const [searchParams] = useSearchParams()
+  const urlQuery = searchParams.get('q') || ''
+  const [search, setSearch] = useState(urlQuery)
+  useEffect(() => { setSearch(urlQuery); setPage(0) }, [urlQuery]) // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(false)
   const [depts, setDepts]     = useState([])
   const [open, setOpen]       = useState(false)
@@ -132,7 +136,7 @@ export default function CoursesPage() {
       <DataTable columns={columns} rows={rows} loading={loading} total={total}
         page={page} rowsPerPage={size} onPageChange={setPage}
         onRowsPerPageChange={v => { setSize(v); setPage(0) }}
-        onSearch={v => { setSearch(v); setPage(0) }} searchPlaceholder="Search by code or name…" />
+        onSearch={v => { setSearch(v); setPage(0) }} initialSearch={urlQuery} searchPlaceholder="Search by code or name…" />
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 700 }}>{editing ? 'Edit Course' : 'Add Course'}</DialogTitle>

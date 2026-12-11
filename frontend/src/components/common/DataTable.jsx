@@ -9,9 +9,11 @@ export default function DataTable({
   page, rowsPerPage, onPageChange, onRowsPerPageChange,
   onSearch, searchPlaceholder = 'Search…',
   orderBy, order, onSort,
-  actions, emptyMessage = 'No records found',
+  actions, emptyMessage = 'No records found', initialSearch = '',
 }) {
-  const [searchVal, setSearchVal] = useState('')
+  const [searchVal, setSearchVal] = useState(initialSearch)
+  // A search opened from a link (e.g. global search ?q=) fills the box
+  useEffect(() => { setSearchVal(initialSearch) }, [initialSearch])
   const timer = useRef(null)
 
   // Debounced: wait for the user to stop typing instead of firing a request per keystroke

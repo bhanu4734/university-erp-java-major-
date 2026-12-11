@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Box, Grid, Card, Typography, Chip, CircularProgress } from '@mui/material'
-import { IndianRupee, BookOpen, Bell, BarChart3, FileText } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Box, Grid, Card, Typography, Chip, CircularProgress, Button } from '@mui/material'
+import { IndianRupee, BookOpen, Bell, BarChart3, FileText, Award, CreditCard } from 'lucide-react'
+import { gpaSummary } from '../../utils/grades'
 import { Line } from 'react-chartjs-2'
 import { Chart, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler } from 'chart.js'
 import PageHeader from '../../components/common/PageHeader'
@@ -14,6 +16,7 @@ Chart.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, F
 
 export default function StudentDashboard() {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const [studentInfo, setStudentInfo] = useState(null)
   const [fees, setFees]               = useState([])
   const [books, setBooks]             = useState([])
@@ -58,6 +61,8 @@ export default function StudentDashboard() {
   const avgMarks = marks.length
     ? `${(marks.reduce((s, m) => s + (m.totalMarks || 0), 0) / marks.length / 150 * 100).toFixed(1)}%`
     : '—'
+  const { cgpa } = gpaSummary(marks)
+  const overdueCount = fees.filter(f => f.paymentStatus === 'OVERDUE').length
 
   const marksChartData = {
     labels: marks.slice(-6).map(m => m.courseCode || m.courseName?.substring(0,6)),
@@ -82,9 +87,31 @@ export default function StudentDashboard() {
           : 'Welcome to your student portal'}
       />
 
+      {!loading && dueAmount > 0 && (
+        <Card sx={{ mb: 3, p: 2.25, borderRadius: '16px', display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap',
+          border: `1px solid ${overdueCount ? '#FECACA' : '#C7D2FE'}`,
+          background: overdueCount ? 'linear-gradient(90deg,#FEF2F2,#FFF)' : 'linear-gradient(90deg,#EEF2FF,#FFF)',
+          boxShadow: 'none' }}>
+          <Box sx={{ width: 42, height: 42, borderRadius: '12px', display: 'grid', placeItems: 'center',
+            bgcolor: overdueCount ? '#FEE2E2' : '#E0E7FF', color: overdueCount ? '#DC2626' : '#4F46E5' }}>
+            <CreditCard size={20} />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 200 }}>
+            <Typography sx={{ fontWeight: 700 }}>
+              {formatCurrency(dueAmount)} in fees {overdueCount ? `· ${overdueCount} overdue` : 'due'}
+            </Typography>
+            <Typography sx={{ fontSize: '0.82rem', color: '#64748B' }}>
+              Pay online in under a minute with UPI, card or net banking. You get the receipt immediately.
+            </Typography>
+          </Box>
+          <Button variant="contained" onClick={() => navigate('/student/fees')} sx={{ borderRadius: '10px' }}>Pay now</Button>
+        </Card>
+      )}
+
       <Grid container spacing={2} sx={{ mb: 3 }}>
         {[
-          { title: 'Avg Score', value: avgMarks, icon: BarChart3, color: '#2563EB', bgColor: '#DBEAFE' },
+          { title: 'CGPA', value: cgpa != null ? cgpa.toFixed(2) : '—', subtitle: marks.length ? `Avg score ${avgMarks}` : 'No results yet',
+            icon: Award, color: '#2563EB', bgColor: '#DBEAFE' },
           { title: 'Fees Due', value: formatCurrency(dueAmount), icon: IndianRupee, color: dueAmount > 0 ? '#EF4444' : '#10B981', bgColor: dueAmount > 0 ? '#FEE2E2' : '#D1FAE5' },
           { title: 'Library Fine', value: formatCurrency(totalFine), icon: IndianRupee, color: totalFine > 0 ? '#EF4444' : '#10B981', bgColor: totalFine > 0 ? '#FEE2E2' : '#D1FAE5' },
           { title: 'Books Borrowed', value: books.length, icon: BookOpen, color: '#4F46E5', bgColor: '#EDE9FE' },

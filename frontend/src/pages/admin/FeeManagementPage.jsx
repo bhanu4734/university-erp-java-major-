@@ -1,12 +1,15 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Box, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Grid, Select, MenuItem, FormControl, InputLabel,
-  Chip, IconButton, Tooltip, Typography, Autocomplete } from '@mui/material'
-import { Plus, Pencil, Trash2, CheckCircle } from 'lucide-react'
+  Chip, IconButton, Tooltip, Typography, Autocomplete, Tabs, Tab } from '@mui/material'
+import { Plus, Pencil, Trash2, CheckCircle, Download, IndianRupee, Wifi, Building2, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageHeader from '../../components/common/PageHeader'
 import DataTable  from '../../components/common/DataTable'
-import { feesAPI, studentsAPI } from '../../services/api'
+import StatCard from '../../components/common/StatCard'
+import PaymentsLedger, { METHOD_LABEL } from './PaymentsLedger'
+import { feesAPI, studentsAPI, paymentsAPI } from '../../services/api'
+import { downloadCsv } from '../../utils/csv'
 import { cleanPayload, errorMessage, formatCurrency, formatDate, todayLocal } from '../../utils/helpers'
 
 const STATUS_COLORS = { PAID: 'success', PENDING: 'warning', OVERDUE: 'error', PARTIAL: 'info', WAIVED: 'default' }
@@ -27,17 +30,27 @@ export default function FeeManagementPage() {
   const [students, setStudents] = useState([])
   const [payFor, setPayFor]   = useState(null)   // fee being recorded as paid
   const [receipt, setReceipt] = useState('')
+  const [payMethod, setPayMethod] = useState('CASH')
+  const [tab, setTab]         = useState(0)
+  const [search, setSearch]   = useState('')
+  const [summary, setSummary] = useState(null)
+  const [exporting, setExporting] = useState(false)
+
+  const loadSummary = useCallback(() => {
+    paymentsAPI.summary().then(r => setSummary(r.data.data)).catch(() => {})
+  }, [])
+  useEffect(() => { loadSummary() }, [loadSummary])
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const { data } = await feesAPI.getAll({ page, size, status: statusFilter || undefined })
+      const { data } = await feesAPI.getAll({ page, size, status: statusFilter || undefined, search: search || undefined })
       setRows(data.data.content || [])
       setTotal(data.data.totalElements || 0)
     } catch (e) {
       toast.error(errorMessage(e, 'Could not load fees'))
     } finally { setLoading(false) }
-  }, [page, size, statusFilter])
+  }, [page, size, statusFilter, search])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
@@ -79,14 +92,43 @@ export default function FeeManagementPage() {
     finally { setSaving(false) }
   }
 
-  const openRecordPayment = (row) => { setPayFor(row); setReceipt('') }
+  const openRecordPayment = (row) => { setPayFor(row); setReceipt(''); setPayMethod('CASH') }
+
+  const exportCsv = async () => {
+    setExporting(true)
+    try {
+      const all = []
+      for (let p = 0; p < 40; p++) {
+        const { data } = await feesAPI.getAll({ page: p, size: 500, status: statusFilter || undefined, search: search || undefined })
+        all.push(...(data.data.content || []))
+        if (data.data.last) break
+      }
+      downloadCsv(`fees${statusFilter ? '-' + statusFilter.toLowerCase() : ''}-${new Date().toISOString().slice(0, 10)}.csv`, all, [
+        { label: 'Student', value: r => r.studentName },
+        { label: 'Roll number', value: r => r.rollNumber },
+        { label: 'Department', value: r => r.department },
+        { label: 'Semester', value: r => r.semester },
+        { label: 'Fee type', value: r => r.feeType },
+        { label: 'Amount (INR)', value: r => r.amount },
+        { label: 'Paid (INR)', value: r => r.paidAmount ?? 0 },
+        { label: 'Balance (INR)', value: r => r.balance },
+        { label: 'Due date', value: r => r.dueDate },
+        { label: 'Status', value: r => r.paymentStatus },
+        { label: 'Paid on', value: r => r.paymentDate },
+        { label: 'Paid via', value: r => r.lastPaymentChannel ? `${r.lastPaymentChannel} ${METHOD_LABEL[r.lastPaymentMethod] || ''}` : '' },
+        { label: 'Receipt no.', value: r => r.transactionId },
+      ])
+      toast.success(`Exported ${all.length} fee records`)
+    } catch (e) { toast.error(errorMessage(e, 'Export failed')) }
+    finally { setExporting(false) }
+  }
 
   const handleRecordPayment = async () => {
     setSaving(true)
     try {
-      const { data } = await feesAPI.markPaid(payFor.id, receipt.trim() || undefined)
+      const { data } = await feesAPI.markPaid(payFor.id, receipt.trim() || undefined, payMethod)
       toast.success(`Payment recorded. Receipt ${data.data.transactionId}`)
-      setPayFor(null); load()
+      setPayFor(null); load(); loadSummary()
     } catch (e) { toast.error(errorMessage(e, 'Could not record the payment')) }
     finally { setSaving(false) }
   }
@@ -116,10 +158,17 @@ export default function FeeManagementPage() {
     { id: 'paymentStatus', label: 'Status', minWidth: 100,
       render: r => <Chip label={r.paymentStatus} size="small" color={STATUS_COLORS[r.paymentStatus] || 'default'}
         sx={{ fontWeight: 600, fontSize: '0.75rem' }} /> },
-    { id: 'transactionId', label: 'Receipt', minWidth: 150,
+    { id: 'transactionId', label: 'Receipt', minWidth: 190,
       render: r => r.paymentDate
         ? <Box><Typography sx={{ fontSize: '0.8rem', fontFamily: 'monospace' }}>{r.transactionId || '—'}</Typography>
-            <Typography sx={{ fontSize: '0.72rem', color: '#9CA3AF' }}>{formatDate(r.paymentDate)}</Typography></Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.3 }}>
+              <Typography sx={{ fontSize: '0.72rem', color: '#9CA3AF' }}>{formatDate(r.paymentDate)}</Typography>
+              {r.lastPaymentChannel && <Chip size="small"
+                label={`${r.lastPaymentChannel === 'ONLINE' ? 'Online' : 'Office'} · ${METHOD_LABEL[r.lastPaymentMethod] || ''}`}
+                sx={{ height: 18, fontSize: '0.65rem', fontWeight: 700,
+                  bgcolor: r.lastPaymentChannel === 'ONLINE' ? '#EEF2FF' : '#F1F5F9',
+                  color: r.lastPaymentChannel === 'ONLINE' ? '#4F46E5' : '#475569' }} />}
+            </Box></Box>
         : <Typography sx={{ color: '#9CA3AF' }}>—</Typography> },
     { id: 'actions', label: 'Actions', minWidth: 120, align: 'center',
       render: r => (
@@ -138,9 +187,12 @@ export default function FeeManagementPage() {
 
   return (
     <Box className="page-fade-in">
-      <PageHeader title="Fee Management" subtitle="Track and manage student fees"
-        actions={
+      <PageHeader title="Fee Management" subtitle="Fees, online payments and collections in one place"
+        actions={tab === 0 &&
           <Box sx={{ display: 'flex', gap: 1.5 }}>
+            <Button variant="outlined" startIcon={<Download size={16} />} onClick={exportCsv} disabled={exporting}>
+              {exporting ? 'Exporting…' : 'Export CSV'}
+            </Button>
             <FormControl size="small" sx={{ minWidth: 130 }}>
               <InputLabel>Filter Status</InputLabel>
               <Select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(0) }} label="Filter Status"
@@ -154,9 +206,29 @@ export default function FeeManagementPage() {
           </Box>
         } />
 
-      <DataTable columns={columns} rows={rows} loading={loading} total={total}
-        page={page} rowsPerPage={size} onPageChange={setPage}
-        onRowsPerPageChange={v => { setSize(v); setPage(0) }} />
+      <Grid container spacing={2} sx={{ mb: 2.5 }}>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Collected Today" value={formatCurrency(summary?.collectedToday)}
+          icon={IndianRupee} color="#10B981" bgColor="#D1FAE5" loading={!summary} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="This Month" value={formatCurrency(summary?.collectedThisMonth)}
+          subtitle={`${summary?.successfulThisMonth ?? 0} payments`} icon={IndianRupee} color="#2563EB" bgColor="#DBEAFE" loading={!summary} delay={0.05} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Online This Month" value={formatCurrency(summary?.onlineThisMonth)}
+          subtitle={`${formatCurrency(summary?.officeThisMonth)} at the office`} icon={Wifi} color="#4F46E5" bgColor="#EDE9FE" loading={!summary} delay={0.1} /></Grid>
+        <Grid item xs={12} sm={6} md={3}><StatCard title="Failed Attempts" value={String(summary?.failedThisMonth ?? 0)}
+          subtitle="this month" icon={AlertTriangle} color="#F59E0B" bgColor="#FEF3C7" loading={!summary} delay={0.15} /></Grid>
+      </Grid>
+
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, minHeight: 40,
+        '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600, fontSize: '0.9rem' } }}>
+        <Tab icon={<Building2 size={15} />} iconPosition="start" label="Fee records" />
+        <Tab icon={<Wifi size={15} />} iconPosition="start" label="Payments ledger" />
+      </Tabs>
+
+      {tab === 0
+        ? <DataTable columns={columns} rows={rows} loading={loading} total={total}
+            page={page} rowsPerPage={size} onPageChange={setPage}
+            onRowsPerPageChange={v => { setSize(v); setPage(0) }}
+            onSearch={v => { setSearch(v); setPage(0) }} searchPlaceholder="Search student, roll no. or receipt…" />
+        : <PaymentsLedger onChange={loadSummary} />}
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 700 }}>{editing ? 'Edit Fee' : 'Add Fee Record'}</DialogTitle>
@@ -219,11 +291,18 @@ export default function FeeManagementPage() {
             <Typography sx={{ fontSize: '0.85rem', color: '#6B7280', mb: 2 }}>
               Semester {payFor.semester} · {payFor.feeType || 'Fee'} · {formatCurrency(payFor.amount)}
             </Typography>
+            <FormControl fullWidth sx={{ mb: 2 }}>
+              <InputLabel>Paid by</InputLabel>
+              <Select value={payMethod} label="Paid by" onChange={e => setPayMethod(e.target.value)}>
+                {['CASH', 'CHEQUE', 'BANK_TRANSFER', 'UPI', 'CARD'].map(m => <MenuItem key={m} value={m}>{METHOD_LABEL[m]}</MenuItem>)}
+              </Select>
+            </FormControl>
             <TextField fullWidth autoFocus label="Receipt / Transaction No." value={receipt}
               onChange={e => setReceipt(e.target.value)} inputProps={{ maxLength: 100 }}
               helperText="Leave blank to generate a receipt number automatically" />
             <Typography sx={{ fontSize: '0.78rem', color: '#9CA3AF', mt: 1.5 }}>
-              The full amount is recorded as paid today. To record a part payment, edit the fee and choose PARTIAL.
+              The remaining balance of {formatCurrency((payFor.amount || 0) - (payFor.paidAmount || 0))} is recorded as paid today
+              and added to the payments ledger. To record a part payment, edit the fee and choose PARTIAL.
             </Typography>
           </>}
         </DialogContent>

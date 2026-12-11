@@ -37,10 +37,13 @@ public class FeeController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Page<FeeResponse>>> getAll(
             @RequestParam(required = false) PaymentStatus status,
+            @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(ApiResponse.success(
-                feeService.getAll(status, com.university.erp.util.Pages.of(page, size))));
+        return ResponseEntity.ok(ApiResponse.success(feeService.getAll(status, search,
+                com.university.erp.util.Pages.of(page, size,
+                        org.springframework.data.domain.Sort.by("dueDate").descending().and(
+                                org.springframework.data.domain.Sort.by("id").descending())))));
     }
 
     /** The logged-in student's own fee statement. */
@@ -78,9 +81,10 @@ public class FeeController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<FeeResponse>> markAsPaid(
             @PathVariable Long id,
-            @RequestParam(required = false) String transactionId) {
+            @RequestParam(required = false) String transactionId,
+            @RequestParam(required = false) com.university.erp.entity.enums.PaymentMethod method) {
         return ResponseEntity.ok(ApiResponse.success(
-                feeService.markAsPaid(id, transactionId), "Payment recorded"));
+                feeService.markAsPaid(id, transactionId, method), "Payment recorded"));
     }
 
     @DeleteMapping("/{id}")

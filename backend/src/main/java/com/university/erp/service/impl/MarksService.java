@@ -137,6 +137,7 @@ public class MarksService {
                 .courseId(m.getCourse().getId())
                 .courseCode(m.getCourse().getCourseCode())
                 .courseName(m.getCourse().getCourseName())
+                .courseCredits(m.getCourse().getCredits())
                 .internalMarks(m.getInternalMarks())
                 .externalMarks(m.getExternalMarks())
                 .totalMarks(m.getTotalMarks())

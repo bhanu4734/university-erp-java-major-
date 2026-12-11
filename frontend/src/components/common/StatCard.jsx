@@ -34,8 +34,8 @@ export default function StatCard({ title, value, subtitle, icon: Icon,
                 textTransform: 'uppercase', letterSpacing: '0.05em', mb: 1 }}>
                 {title}
               </Typography>
-              <Typography sx={{ fontSize: '1.75rem', fontWeight: 700, color: '#111827',
-                lineHeight: 1.1, mb: 0.5 }}>
+              <Typography sx={{ fontSize: String(value ?? '').length > 7 ? '1.4rem' : '1.75rem', fontWeight: 700,
+                color: '#111827', lineHeight: 1.1, mb: 0.5, whiteSpace: 'nowrap' }}>
                 {value}
               </Typography>
               {subtitle && (

@@ -33,6 +33,7 @@ public class DashboardService {
     private final NotificationRepository notificationRepository;
     private final AttendanceRepository attendanceRepository;
     private final NotificationService notificationService;
+    private final PaymentService paymentService;
 
     private static final DateTimeFormatter DAY_LABEL = DateTimeFormatter.ofPattern("dd MMM");
 
@@ -56,7 +57,33 @@ public class DashboardService {
                 + attendanceRepository.countByStatus(AttendanceStatus.LATE);
         double overallAttendance = totalMarked <= 0 ? 0 : round1(attended * 100.0 / totalMarked);
 
+        double collected = totalCollected != null ? totalCollected : 0;
+        double pending = totalPending != null ? totalPending : 0;
+        double collectionRate = collected + pending <= 0 ? 0 : round1(collected * 100.0 / (collected + pending));
+
+        Map<String, Long> statusBreakdown = new LinkedHashMap<>();
+        for (com.university.erp.entity.enums.PaymentStatus st : com.university.erp.entity.enums.PaymentStatus.values()) {
+            statusBreakdown.put(st.name(), feeRepository.countByPaymentStatus(st));
+        }
+
+        List<Map<String, Object>> defaulters = feeRepository.findTopDefaulters(PageRequest.of(0, 6)).stream()
+                .map(r -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("studentId", r[0]);
+                    m.put("studentName", r[1]);
+                    m.put("rollNumber", r[2]);
+                    m.put("department", r[3]);
+                    m.put("overdueAmount", ((Number) r[4]).doubleValue());
+                    m.put("overdueFees", ((Number) r[5]).longValue());
+                    return m;
+                }).toList();
+
         return DashboardResponse.builder()
+                .feeCollectionRate(collectionRate)
+                .feeStatusBreakdown(statusBreakdown)
+                .recentPayments(paymentService.getRecent(8))
+                .paymentSummary(paymentService.getSummary())
+                .topDefaulters(defaulters)
                 .totalStudents(studentRepository.count())
                 .totalFaculty(facultyRepository.count())
                 .totalCourses(courseRepository.countByActiveTrue())

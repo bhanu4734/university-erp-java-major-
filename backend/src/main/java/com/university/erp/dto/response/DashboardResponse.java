@@ -40,4 +40,12 @@ public class DashboardResponse {
 
     // Recent
     private List<NotificationResponse> recentNotifications;
+
+    // Finance
+    /** Collected / (collected + outstanding), as a percentage. */
+    private double feeCollectionRate;
+    private Map<String, Long> feeStatusBreakdown;
+    private List<PaymentResponse> recentPayments;
+    private PaymentSummaryResponse paymentSummary;
+    private List<Map<String, Object>> topDefaulters;
 }

@@ -20,6 +20,8 @@ public class AttendanceResponse {
     private String rollNumber;
     private Long courseId;
     private String courseName;
+    private String courseCode;
+    private String facultyName;
     private LocalDate attendanceDate;
     private AttendanceStatus status;
     private String remarks;

@@ -17,6 +17,7 @@ public class MarksResponse {
     private Long courseId;
     private String courseCode;
     private String courseName;
+    private Integer courseCredits;
     private Double internalMarks;
     private Double externalMarks;
     private Double totalMarks;

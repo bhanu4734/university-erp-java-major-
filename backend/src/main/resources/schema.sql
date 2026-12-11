@@ -205,3 +205,24 @@ CREATE TABLE IF NOT EXISTS notification_reads (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notification_reads_user ON notification_reads(user_id);
+
+-- Payment ledger: every payment attempt against a fee, made online by a student
+-- (demo gateway) or recorded at the Accounts Office by an admin.
+CREATE TABLE IF NOT EXISTS payments (
+    id BIGSERIAL PRIMARY KEY,
+    fee_id BIGINT NOT NULL REFERENCES fees(id) ON DELETE CASCADE,
+    student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    amount DECIMAL(10,2) NOT NULL,
+    method VARCHAR(20) NOT NULL
+        CHECK (method IN ('UPI','CARD','NET_BANKING','CASH','CHEQUE','BANK_TRANSFER')),
+    channel VARCHAR(20) NOT NULL CHECK (channel IN ('ONLINE','OFFICE')),
+    status VARCHAR(20) NOT NULL CHECK (status IN ('SUCCESS','FAILED')),
+    transaction_ref VARCHAR(40) NOT NULL UNIQUE,
+    payer_detail VARCHAR(120),
+    failure_reason VARCHAR(255),
+    paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_fee ON payments(fee_id);
+CREATE INDEX IF NOT EXISTS idx_payments_student ON payments(student_id);
+CREATE INDEX IF NOT EXISTS idx_payments_paid_at ON payments(paid_at);

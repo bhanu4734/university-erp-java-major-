@@ -16,6 +16,13 @@ The system provides secure, role-based access for **Admins**, **Faculty**, and *
 - 📝 Marks entry (internal/external) with automatic grade calculation
 - 📚 Assignment creation, submission & tracking
 - 💰 Fee management with payment status tracking
+- 💳 **Online fee payment** for students (UPI, card, net banking) through a built-in demo gateway, with instant printable receipts (amount in words)
+- 🧾 **Payments ledger** for the Accounts Office: every online and office payment, failed attempts, filters, live refresh and CSV export
+- 📈 **Finance dashboard**: live payments feed, collection rate, payment-method split and top fee defaulters
+- 🎓 **SGPA / CGPA** (10-point, credit-weighted) with semester-wise chart and printable grade card
+- 🔎 **Global search (Ctrl + K)**: jump to any page; admins can find any student, faculty member or course
+- 📤 CSV export of fee records and payments (opens directly in Excel)
+- 🗂 Large realistic demo data set (~770 students, 48 faculty, 192 courses, a full semester of activity)
 - 📖 Library management (catalogue, issue/return, fine calculation)
 - 🔔 Role-targeted notification broadcasting
 - 📊 Real-time analytics dashboard with charts (Chart.js)
@@ -77,7 +84,8 @@ University-ERP-System/
 │   ├── src/main/resources/
 │   │   ├── application.properties
 │   │   ├── schema.sql           # Database schema (DDL)
-│   │   └── sample_data.sql      # Seed data
+│   │   ├── sample_data.sql      # Seed data (demo logins)
+│   │   └── demo_data.sql        # Optional large realistic data set
 │   └── pom.xml
 │
 ├── frontend/
@@ -129,6 +137,19 @@ psql -U postgres -d university_erp -f backend/src/main/resources/schema.sql
 psql -U postgres -d university_erp -f backend/src/main/resources/sample_data.sql
 ```
 
+Optional, recommended for demos: load the large realistic data set (takes a few seconds, runs only once):
+
+```bash
+psql -U postgres -d university_erp -f backend/src/main/resources/demo_data.sql
+```
+
+It adds 8 departments, ~770 students, 48 faculty, 192 courses with a clash-free timetable, course
+registrations, a full semester of attendance, past results, assignments and submissions, ~9,000 fee
+records with a payment ledger, a library with loan history, and notices. All dates are relative to
+the day you run it. Generated accounts use `Faculty@123` / `Student@123`.
+
+> Upgrading an existing database: run `schema.sql` again. It only adds what is missing (the new `payments` table).
+
 > The backend reads its settings from environment variables (see `backend/.env.example`). Defaults: `DB_URL=jdbc:postgresql://localhost:5432/university_erp`, `DB_USERNAME=postgres`, `DB_PASSWORD=root`. Set `DB_PASSWORD` (and in production `JWT_SECRET`) to match your setup.
 
 ### 2. Backend Setup
@@ -170,7 +191,8 @@ After running `sample_data.sql`, you can log in with:
 ### Roles and rules (how the portal behaves)
 
 - **Registration** on the sign-up page creates **student** accounts only. Faculty and admin accounts are created by the administrator.
-- **Fees**: only the **admin** (accounts office) records payments: *Fee Management → Record payment*. A receipt number is generated if none is entered. Students see a read-only **Fee Statement** with dues, part payments, receipt numbers and payment dates. Unpaid fees past their due date become **OVERDUE** automatically (daily job, also run at start-up).
+- **Fees**: students pay online from **Fee Statement → Pay now** (full balance or a part payment of at least ₹500) with UPI, card or net banking. The payment is recorded instantly, the fee becomes *Paid* or *Partly paid*, a receipt is generated, and the admin sees it at once in **Fee Management → Payments ledger** and on the dashboard's **Live Payments** feed. The admin can also record cash, cheque or bank-transfer payments at the office (*Record payment*); these go into the same ledger. Unpaid fees past their due date become **OVERDUE** automatically (daily job, also run at start-up).
+- **Payment gateway**: the built-in gateway is a **demo**: no money moves and no outside service is called. It validates UPI IDs, card numbers (Luhn check), expiry and CVV like a real gateway, and stores only a masked label such as `Visa •••• 4242` (never the card number or CVV). To show a declined payment, use UPI ID `failure@upi` or card `4000 0000 0000 0002`; declined attempts are kept in the ledger as *Failed*. Connecting a real gateway (Razorpay, PayU, etc.) means replacing `PaymentService.payOnline` with the provider's order + webhook flow.
 - **Library**: books are issued and returned at the counter by the admin. A student can have at most 5 books on loan, and cannot borrow while any book is overdue. Late returns are fined ₹5/day.
 - **Courses**: students register for up to 5 courses of their semester, choosing an instructor who teaches the course in the timetable. A course cannot be dropped once marks are recorded.
 - **Faculty** can only mark attendance, enter marks, and post or grade assignments for the courses they teach. Attendance cannot be marked for future dates. *Late* counts as attended and *Excused* is left out of the percentage.
@@ -212,7 +234,13 @@ GET    /assignments/upcoming
 
 ### Fees / Library / Notifications / Dashboard
 ```
-GET    /fees | POST /fees | PATCH /fees/{id}/pay
+GET    /fees?status=&search= | POST /fees | PATCH /fees/{id}/pay?method=&transactionId=
+
+POST   /payments/fees/{feeId}/online      (student, demo gateway)
+GET    /payments/my                        (student)
+GET    /payments?channel=&method=&status=&search=   (admin ledger)
+GET    /payments/summary                   (admin)
+GET    /payments/{id} | GET /payments/fee/{feeId}
 
 GET    /library/books | POST /library/books
 POST   /library/issue?studentId=&bookId=

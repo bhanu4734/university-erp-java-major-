@@ -18,6 +18,24 @@ public interface FeeRepository extends JpaRepository<Fee, Long> {
 
     Page<Fee> findByPaymentStatus(PaymentStatus status, Pageable pageable);
 
+    @Query("SELECT f FROM Fee f JOIN f.student s JOIN s.user u WHERE " +
+           "(:status IS NULL OR f.paymentStatus = :status) AND " +
+           "(:search = '' OR LOWER(u.firstName) LIKE :search OR LOWER(u.lastName) LIKE :search " +
+           "  OR LOWER(CONCAT(u.firstName, ' ', u.lastName)) LIKE :search " +
+           "  OR LOWER(s.rollNumber) LIKE :search OR LOWER(f.transactionId) LIKE :search)")
+    Page<Fee> search(@Param("status") PaymentStatus status, @Param("search") String search, Pageable pageable);
+
+    /** Students with the largest overdue balances: [studentId, name, roll, department, balance, count]. */
+    @Query("SELECT s.id, CONCAT(u.firstName, ' ', u.lastName), s.rollNumber, d.departmentName, " +
+           "SUM(f.amount - COALESCE(f.paidAmount, 0)), COUNT(f) " +
+           "FROM Fee f JOIN f.student s JOIN s.user u LEFT JOIN s.department d " +
+           "WHERE f.paymentStatus = com.university.erp.entity.enums.PaymentStatus.OVERDUE " +
+           "GROUP BY s.id, u.firstName, u.lastName, s.rollNumber, d.departmentName " +
+           "ORDER BY SUM(f.amount - COALESCE(f.paidAmount, 0)) DESC")
+    List<Object[]> findTopDefaulters(Pageable pageable);
+
+    long countByPaymentStatus(PaymentStatus status);
+
     List<Fee> findByStudentIdAndSemester(Long studentId, Integer semester);
 
     // Count partial payments too (previously only fully PAID records were summed).

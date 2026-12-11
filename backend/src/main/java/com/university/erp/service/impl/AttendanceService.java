@@ -140,6 +140,9 @@ public class AttendanceService {
                 .rollNumber(a.getStudent().getRollNumber())
                 .courseId(a.getCourse().getId())
                 .courseName(a.getCourse().getCourseName())
+                .courseCode(a.getCourse().getCourseCode())
+                .facultyName(a.getFaculty() != null
+                        ? a.getFaculty().getUser().getFirstName() + " " + a.getFaculty().getUser().getLastName() : null)
                 .attendanceDate(a.getAttendanceDate())
                 .status(a.getStatus())
                 .remarks(a.getRemarks())

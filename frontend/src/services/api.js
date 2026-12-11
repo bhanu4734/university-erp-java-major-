@@ -153,8 +153,18 @@ export const feesAPI = {
   getById:     (id)     => api.get(`/fees/${id}`),
   create:      (d)      => api.post('/fees', d),
   update:      (id, d)  => api.put(`/fees/${id}`, d),
-  markPaid:    (id, txn) => api.patch(`/fees/${id}/pay`, null, { params: { transactionId: txn } }),
+  markPaid:    (id, txn, method) => api.patch(`/fees/${id}/pay`, null, { params: { transactionId: txn, method } }),
   delete:      (id)     => api.delete(`/fees/${id}`),
+}
+
+export const paymentsAPI = {
+  payOnline: (feeId, d) => api.post(`/payments/fees/${feeId}/online`, d),
+  getAll:    (params)   => api.get('/payments', { params }),
+  getMy:     ()         => api.get('/payments/my'),
+  getByFee:  (feeId)    => api.get(`/payments/fee/${feeId}`),
+  getById:   (id)       => api.get(`/payments/${id}`),
+  summary:   ()         => api.get('/payments/summary'),
+  banks:     ()         => api.get('/payments/banks'),
 }
 
 export const timetableAPI = {
